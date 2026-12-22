@@ -24,4 +24,19 @@ class ExportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             p=fake(d,200,b'\x61\xc8\x00\x50\xf1')
             with self.assertRaises(ValueError):m.pad_vgm(p,190)
+    def test_xgm_loop_and_single_pcm_start(self):
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/'test.xgm'
+            header=bytearray(0x104);header[:4]=b'XGM ';header[0x102]=1
+            for i in range(63):struct.pack_into('<HH',header,4+i*4,65535,1)
+            body=b'\x50\x00\x00\x7e\x00\x00\x00'
+            p.write_bytes(header+struct.pack('<I',len(body))+body)
+            self.assertEqual(m.verify_xgm1(p,735)['loop_command'],(1,0))
+            body=b'\x50\x00\x51\x00\x00\x7e\x00\x00\x00'
+            p.write_bytes(header+struct.pack('<I',len(body))+body)
+            with self.assertRaises(ValueError):m.verify_xgm1(p,735)
+    def test_unknown_converter_rejected(self):
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/'genvgm.py';p.write_text('unrecognized code')
+            with self.assertRaises(ValueError):m.prepare_pcm_converter(p,d)
 if __name__=='__main__':unittest.main()

@@ -3,7 +3,7 @@
 No downloading, no cloud, no original music samples. Optional SGDK xgmtool.
 Source tool: https://github.com/akiyan/midi2vgm (MIT).
 """
-import argparse, math, random, struct, subprocess, sys, tempfile, wave
+import argparse, hashlib, math, random, shutil, struct, subprocess, sys, tempfile, wave
 from pathlib import Path
 
 def vlq(data, pos):
@@ -56,6 +56,78 @@ def pad_vgm(path, samples):
         struct.pack_into('<I',p,off,val)
     Path(path).write_bytes(p)
 
+# The tested MIT converter is patched only in a disposable copy. Keep the
+# source checkout unchanged and do not guess at unfamiliar upstream versions.
+MIDI2VGM_BLOB = '179577ca7e19aec66ef8f4022487eccce3d8ba93'
+def prepare_pcm_converter(source, folder):
+    source=Path(source).resolve()
+    blob=source.read_bytes()
+    digest=hashlib.sha1(b'blob '+str(len(blob)).encode()+b'\0'+blob).hexdigest()
+    if digest!=MIDI2VGM_BLOB:raise ValueError('Unsupported midi2vgm version for PCM: use the documented source blob')
+    data=blob.decode('utf-8')
+    begin=data.index('        if len(u) <= PCM_VOICES:')
+    end=data.index('        # ("d", preset,',begin)
+    data=data[:begin]+'        units = [u]  # one composite PCM start per NTSC frame\n'+data[end:]
+    old='drum_groups.setdefault(int(round(sec * SR)), []).append((note, vel))'
+    assert data.count(old)==1
+    data=data.replace(old,'drum_groups.setdefault(int(round(sec * 60)) * (SR // 60), []).append((note, vel))')
+    old='''            samp = int(round(sec * SR))
+            if samp not in emitted_drum_groups:
+                emitted_drum_groups.add(samp)
+                go = pcm_drum_play(samp)
+                if go is not None:
+                    emit(sec, go)'''
+    assert data.count(old)==1
+    data=data.replace(old,'''            samp = int(round(sec * 60)) * (SR // 60)
+            if samp not in emitted_drum_groups:
+                emitted_drum_groups.add(samp)
+                go = pcm_drum_play(samp)
+                if go is not None:
+                    emit(samp / SR, go)''')
+    target=Path(folder)/'genvgm.py';target.write_text(data,encoding='utf-8')
+    shutil.copyfile(source.with_name('psg_voice.py'),Path(folder)/'psg_voice.py')
+    for license in (source.with_name('LICENSE'),source.parent.parent/'LICENSE'):
+        if license.is_file():
+            shutil.copyfile(license,Path(folder)/'LICENSE');break
+    return target
+
+def verify_xgm1(path, samples):
+    """Validate uncompressed XGM 1.01 command stream and loop at exactly
+    the grid end, using SGDK bin/xgm.txt. This is not a console test."""
+    p=Path(path).read_bytes()
+    if p[:4]!=b'XGM ' or len(p)<0x108:raise ValueError('Not an XGM1 file')
+    size=struct.unpack_from('<H',p,0x100)[0]*256
+    fps=50 if p[0x103]&1 else 60
+    start=0x108+size
+    if start>len(p):raise ValueError('Invalid XGM sample table length')
+    length=struct.unpack_from('<I',p,start-4)[0]
+    if start+length>len(p):raise ValueError('Truncated XGM music')
+    data=p[start:start+length];pos=frames=pcm_starts=0
+    starts_at=set();loops=[];boundaries=set()
+    while pos<len(data):
+        boundaries.add(pos);op=data[pos]
+        if op==0:frames+=1;n=1
+        elif op==0x7e:
+            if pos+4>len(data):raise ValueError('Truncated XGM loop')
+            loops.append((frames,int.from_bytes(data[pos+1:pos+4],'little')));n=4
+        elif op==0x7f:n=1
+        elif op>>4 in (1,4):n=2+(op&15)
+        elif op>>4 in (2,3):n=1+2*((op&15)+1)
+        elif op>>4==5:
+            if frames in starts_at:raise ValueError('More than one PCM start in a video frame')
+            if pos+2>len(data):raise ValueError('Truncated PCM command')
+            sid=data[pos+1]
+            if sid>63:raise ValueError('PCM ID outside XGM1 table')
+            if sid and struct.unpack_from('<H',p,4+(sid-1)*4)[0]==65535:raise ValueError('PCM ID refers to empty sample')
+            pcm_starts+=1;starts_at.add(frames);n=2
+        else:raise ValueError(f'Unknown XGM command {op:#x}')
+        pos+=n
+    if pos!=len(data):raise ValueError('Truncated XGM command')
+    expected=round(samples*fps/44100)
+    if frames!=expected or loops!=[(expected,0)] or 0 not in boundaries:
+        raise ValueError(f'XGM loop mismatch: {frames=} {expected=} {loops=}')
+    return {'frames':frames,'fps':fps,'loop_command':loops[0],'pcm_starts':pcm_starts}
+
 def create_drumkit(folder):
     rate=22050
     for n in [36,37,38,39,42,45,46,47,49,50]:
@@ -84,16 +156,19 @@ def main():
     args.vgm.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
         if args.percussion=='pcm':
-            create_drumkit(tmp);opts=['--drum-samples='+tmp,'--drum-vel-levels=3']
-        else:opts=['--psg-drums']
+            create_drumkit(tmp);opts=['--drum-samples='+tmp,'--drum-vel-levels=3'];converter=prepare_pcm_converter(args.converter,tmp)
+        else:opts=['--psg-drums'];converter=args.converter.resolve()
         dest=Path(tmp)/'candidate.vgm'
-        subprocess.run([sys.executable,str(args.converter.resolve()),str(args.midi.resolve()),str(dest),'--atten=6',*opts],check=True)
+        subprocess.run([sys.executable,str(converter),str(args.midi.resolve()),str(dest),'--atten=6',*opts],check=True)
         pad_vgm(dest,samples);args.vgm.write_bytes(dest.read_bytes())
     print(f'{args.vgm}: loop {samples/44100:.6f} s, {samples} samples, candidate only')
     if args.xgmtool:
         out=args.vgm.with_suffix('.xgm')
         if out.exists():raise ValueError('XGM output exists')
-        subprocess.run([str(args.xgmtool.resolve()),str(args.vgm.resolve()),str(out.resolve())],check=True)
+        result=subprocess.run([str(args.xgmtool.resolve()),str(args.vgm.resolve()),str(out.resolve())],check=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
+        print(result.stdout)
+        if 'more than 1 PCM command' in result.stdout:raise ValueError('SGDK reported removed PCM starts; do not integrate output')
         if not out.is_file() or not out.stat().st_size:raise ValueError('No XGM produced')
-        print(f'{out}: generated, still requires ROM playback test')
+        info=verify_xgm1(out,samples)
+        print(f'{out}: validated XGM1 stream {info}; still requires ROM playback test')
 if __name__=='__main__':main()

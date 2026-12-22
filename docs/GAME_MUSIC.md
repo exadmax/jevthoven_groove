@@ -44,11 +44,13 @@ cd app
 python scripts/export-megadrive.py my-loop.mid my-loop.vgm --converter ../midi2vgm/scripts/genvgm.py --percussion psg
 ```
 
-Choose `--percussion pcm` for generated electronic drum samples. It is
-experimental: the converter writes three DAC streams; libgme in one tested
-environment aborted on the generated PCM fixture, while PSG export decoded.
-Use an emulator/SGDK supporting the format and verify the output rather than
-assuming PCM is playable. Add `--xgmtool /path/to/SGDK/bin/xgmtool` if available
+Choose `--percussion pcm` explicitly for generated electronic drum samples.
+The exporter now patches a temporary copy of the pinned MIT midi2vgm converter:
+drum attacks are quantized to the NTSC video frame and combined into a single
+PCM start for that frame, while up to three PCM voices retain tails. Source
+checkout and license remain untouched. This avoids the SGDK optimizer dropping
+coincident hits. Raw VGM with multiple DAC streams may still be unsupported by
+some VGM players; validate the XGM round-trip instead. Add `--xgmtool /path/to/SGDK/bin/xgmtool` if available
 to produce an XGM candidate. No actual ROM/SGDK integration claimed yet.
 The exporter verifies a constant-tempo full-piece loop, refuses overwriting,
 checks final VGM loop position, and fills explicit waits to the exact target.
@@ -88,3 +90,21 @@ folder. No external service or API credits are needed.
   experimental and not recommended for production until an SGDK-compatible
   emulator confirms it. No actual local-model generation, SGDK XGM conversion,
   listening judgment, or physical console test is claimed.
+
+### SGDK-backed PCM correction (2026-12-22)
+
+- Built the official XGMTool 1.74 from [SGDK commit 8ff3606](https://github.com/Stephane-D/SGDK/tree/8ff3606ff794a12a07e406a8c48864988d3eacb3).
+- Generic offline fixture: corrected PCM VGM → XGM1 reported zero dropped
+  simultaneous PCM commands, 207 PCM starts, 1,800 NTSC frames (30 seconds),
+  explicit loop command at frame 1,800 pointing to start 0. XGM round-trip
+  rendered 30 seconds in Game Music Emu. A private composition test also
+  went from 168 duplicate-start warnings to zero, retaining 22 distinct
+  composite samples and 227 starts; no private song or asset is published here.
+- The CLI now validates the XGM1 command stream, loop and PCM start count
+  when `--xgmtool` is supplied and fails on an incompatible output. Five Python
+  exporter tests pass (including exact loop validation and rejecting
+  unpinned converter input). The original source is never modified.
+- XGM2 packed/unpacked generation was explored, but round-trip decoding
+  failed in the SGDK Java tool itself. XGM1 is the validated route.
+- The compiled game ROM still requires real playback, simultaneous SFX and
+  volume checks. Do not confuse round-trip audio with hardware validation.
