@@ -110,12 +110,13 @@ export function buildRouter(db:DB,cfg:AppConfig,runner:JobRunner,bus:EventBus,
   /* ---------- health & settings ---------- */
   r.get('/api/health',wrap(async(_req,res)=>{
     res.json({ok:true,version:cfg.version,
-      providerConfigured:!!effectiveKey(cfg),providerMode:effectiveMode(cfg),
-      model:cfg.model});
+      providerConfigured:effectiveMode(cfg)==='local'?!!cfg.localModel:!!effectiveKey(cfg),providerMode:effectiveMode(cfg),
+      model:effectiveMode(cfg)==='local'?cfg.localModel:cfg.model});
   }));
   r.get('/api/settings',wrap(async(_req,res)=>{
     res.json({hasKey:!!effectiveKey(cfg),keyFromEnv:hasEnvKey(),
-      providerMode:effectiveMode(cfg),model:cfg.model,
+      providerMode:effectiveMode(cfg),model:effectiveMode(cfg)==='local'?cfg.localModel:cfg.model,
+      localConfigured:!!cfg.localModel,
       limits:{maxJobAttempts:cfg.maxJobAttempts,
         maxProviderBodyBytes:cfg.maxProviderBodyBytes,
         attemptTimeoutMs:cfg.providerAttemptTimeoutMs,
@@ -130,7 +131,7 @@ export function buildRouter(db:DB,cfg:AppConfig,runner:JobRunner,bus:EventBus,
       patch.apiKey=b.apiKey||undefined;
     }
     if('providerMode' in b){
-      if(!['live','fixture'].includes(b.providerMode))throw err(400,'invalid','providerMode must be live|fixture');
+      if(!['live','fixture','local'].includes(b.providerMode))throw err(400,'invalid','providerMode must be live|fixture|local');
       patch.providerMode=b.providerMode;
     }
     writeStored(cfg,patch);
@@ -292,7 +293,7 @@ export function buildRouter(db:DB,cfg:AppConfig,runner:JobRunner,bus:EventBus,
     if(!['compose','variation','regenerate'].includes(mode))throw err(400,'invalid','mode must be compose|variation|regenerate');
     if(mode!=='compose'&&!p.accepted_revision_id)throw err(409,'no_revision','Nothing to vary');
     if(mode==='compose'&&p.accepted_revision_id)throw err(409,'has_revision','Use variation/regenerate on a project that already has music');
-    if(!providerFor())throw err(503,'key_missing','Configure a TypeSafe API key or explicit fixture mode first');
+    if(!providerFor())throw err(503,'key_missing','Configure a local model, TypeSafe API key, or offline fixture mode first');
     const running=activeJobFor(req.params.id);
     if(running)throw err(409,'job_active','A job is already active for this project');
     const base=mode==='compose'?null:getAccepted(req.params.id);
@@ -326,7 +327,7 @@ export function buildRouter(db:DB,cfg:AppConfig,runner:JobRunner,bus:EventBus,
     const b=req.body??{};
     const prompt=String(b.prompt||'').slice(0,4000);
     if(!prompt.trim())throw err(400,'invalid','prompt required');
-    if(!providerFor())throw err(503,'key_missing','Configure a TypeSafe API key or explicit fixture mode first');
+    if(!providerFor())throw err(503,'key_missing','Configure a local model, TypeSafe API key, or offline fixture mode first');
     const commandId=String(b.commandId||newCmdId());
     const existing=db.prepare('SELECT project_id,id FROM jobs WHERE command_id=?').get(commandId) as any;
     if(existing){res.status(202).json({projectId:existing.project_id,jobId:existing.id});return;}
@@ -384,7 +385,7 @@ export function buildRouter(db:DB,cfg:AppConfig,runner:JobRunner,bus:EventBus,
     const base=getAccepted(req.params.id);
     if(!base)throw err(409,'no_revision','Project has no accepted revision');
     const provider=providerFor();
-    if(!provider)throw err(503,'key_missing','Configure a TypeSafe API key or explicit fixture mode first');
+    if(!provider)throw err(503,'key_missing','Configure a local model, TypeSafe API key, or offline fixture mode first');
     const running=activeJobFor(req.params.id);
     if(running)throw err(409,'job_active','Pause or stop the active job before editing');
     const selection=isPlain(b.selection)?b.selection as Scope:null;
@@ -501,7 +502,7 @@ export function buildRouter(db:DB,cfg:AppConfig,runner:JobRunner,bus:EventBus,
     if(!accepted)throw err(404,'no_revision','No accepted revision to export');
     const format=String(req.query.format||'json');
     if(format==='midi'){
-      const bytes=encodeSMF(accepted);
+      const bytes=encodeSMF(accepted,{loopMarkers:true});
       res.setHeader('Content-Type','audio/midi');
       res.setHeader('Content-Disposition',`attachment; filename="${p.title.replace(/[^\w.-]+/g,'_').slice(0,60)||'export'}.mid"`);
       res.send(bytes);

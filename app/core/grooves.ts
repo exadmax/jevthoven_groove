@@ -19,10 +19,12 @@ export const GROOVE_AXES:Record<LaneRole,GrooveAxis[]>={
       {id:'driving',label:'Driving — every beat'},
       {id:'sparse',label:'Sparse — mostly beat 1'},
       {id:'syncopated',label:'Syncopated off-beat hits'},
+      {id:'volt',label:'Miami bass / funk carioca — recurring sixteenth-note syncopation'},
       {id:'off',label:'No kick'},
       ANY]},
     {id:'snare',label:'Snare / backbeat layer',options:[
       {id:'backbeat',label:'Beats 2 and 4'},
+      {id:'clap',label:'Electronic clap on beats 2 and 4'},
       {id:'third',label:'Beat 3 only — half-time feel'},
       {id:'syncopated',label:'Syncopated accents'},
       {id:'off',label:'No snare'},
@@ -37,6 +39,7 @@ export const GROOVE_AXES:Record<LaneRole,GrooveAxis[]>={
     {id:'accent',label:'Accent layer',options:[
       {id:'none',label:'None'},
       {id:'clave',label:'Clave / rim-click pattern'},
+      {id:'toms',label:'Low and high tom call-and-response'},
       {id:'open_hat',label:'Open-hat off-beats'},
       {id:'crash',label:'Crash on bar starts'},
       ANY]}],
@@ -47,6 +50,7 @@ export const GROOVE_AXES:Record<LaneRole,GrooveAxis[]>={
       {id:'dotted',label:'Dotted long–short figures'},
       {id:'sustained',label:'Long sustained notes'},
       {id:'syncopated',label:'Syncopated'},
+      {id:'volt',label:'Bass locked to Miami bass kick syncopation'},
       ANY]},
     {id:'pitches',label:'Bass note choice',options:[
       {id:'root',label:'Chord root only'},
@@ -67,6 +71,7 @@ export const GROOVE_AXES:Record<LaneRole,GrooveAxis[]>={
       {id:'light',label:'Light — fewer notes'},
       ANY]}],
   lead:[
+    {id:'register',label:'Melody register',options:[{id:'mid',label:'Warm mid register, avoid high scattered notes'},{id:'wide',label:'Full melodic range'},ANY]},
     {id:'density',label:'Melody density',options:[
       {id:'sparse',label:'Sparse — few long notes'},
       {id:'medium',label:'Moderate'},

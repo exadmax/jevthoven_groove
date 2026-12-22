@@ -27,3 +27,18 @@ test('demo project opens with notes and transport', async({page})=>{
   await expect(page.getByRole('button',{name:'Export MIDI'})).toBeVisible();
   await expect(page.locator('.arrnote').first()).toBeVisible();
 });
+
+test('game groove composes offline and loops through the browser transport', async({page})=>{
+  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
+  await page.goto('/');
+  await page.getByPlaceholder(/wistful 3\/4 waltz/).fill('16 bars, 128 BPM, funk carioca 90s, Miami bass game loop');
+  await page.getByRole('button',{name:'Compose'}).click();
+  await expect(page.getByRole('button',{name:'Export MIDI'})).toBeVisible({timeout:150000});
+  await page.getByRole('checkbox',{name:'loop'}).check();
+  await page.getByRole('button',{name:'▶',exact:true}).click();
+  await expect(page.getByRole('button',{name:'❚❚',exact:true})).toBeVisible();
+  await page.waitForTimeout(1200);
+  await page.getByRole('button',{name:'■',exact:true}).click();
+  await expect(page.getByRole('button',{name:'▶',exact:true})).toBeVisible();
+  expect(errors).toEqual([]);
+});

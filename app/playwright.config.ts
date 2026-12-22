@@ -9,9 +9,9 @@ const PORT=4380;
 export default defineConfig({
   testDir:'./e2e',
   timeout:120_000,
-  use:{baseURL:`http://127.0.0.1:${PORT}`},
+  use:{baseURL:`http://127.0.0.1:${PORT}`,launchOptions:process.env.CHROMIUM_PATH?{executablePath:process.env.CHROMIUM_PATH}:{} },
   webServer:{
-    command:`npx tsx server/index.ts`,
+    command:`node --import tsx server/index.ts`,
     url:`http://127.0.0.1:${PORT}/api/health`,
     env:{JEV_PROVIDER:'fixture',DATA_DIR:dataDir,PORT:String(PORT),HOST:'127.0.0.1'},
     reuseExistingServer:!process.env.CI,

@@ -5,14 +5,14 @@ import type {EventCandidate, LaneRole, Note, ProjectFile, Scope, Track} from './
 
 export function applyEvent(
   notes:Note[], cursorTick:number, event:EventCandidate, decisionId:string,
-  {sourceKind='fixture',velocity=84,boundaryTick=Number.MAX_SAFE_INTEGER}:
-  {sourceKind?:'jev'|'manual'|'derived'|'fixture';velocity?:number;boundaryTick?:number}={}
+  {sourceKind='fixture',velocity=84,velocityByPitch,boundaryTick=Number.MAX_SAFE_INTEGER}:
+  {sourceKind?:'jev'|'manual'|'derived'|'fixture'|'local';velocity?:number;velocityByPitch?:(pitch:number)=>number;boundaryTick?:number}={}
 ):{notes:Note[];cursorTick:number} {
   ok(isInt(cursorTick)&&isInt(boundaryTick,cursorTick+1),'Invalid cursor/boundary');
   ok(isInt(event?.stepTicks,1)&&cursorTick+event.stepTicks<=boundaryTick,'Invalid event span');
   ok(['note','rest','hold'].includes(event.kind),'Invalid event kind');
   ok(typeof decisionId==='string'&&decisionId.length>0&&isInt(velocity,1,127),'Invalid decision/velocity');
-  ok(['jev','manual','derived','fixture'].includes(sourceKind),'Invalid source kind');
+  ok(['jev','manual','derived','fixture','local'].includes(sourceKind),'Invalid source kind');
   const result=clone(notes);
   if(event.kind==='note') {
     ok(Array.isArray(event.pitches)&&event.pitches.length>=1&&event.pitches.length<=4&&event.pitches.every(p=>isInt(p,0,127)),'Invalid event pitches');
@@ -20,7 +20,8 @@ export function applyEvent(
     ok(isInt(event.gateTicks,1,event.stepTicks),'Invalid gate');
     for(const [i,p] of event.pitches.entries()) {
       const id=`${decisionId}:${i}`; ok(!result.some(n=>n.id===id),'Duplicate decision commit');
-      result.push({id,startTick:cursorTick,durationTicks:event.gateTicks,midi:p,velocity,locked:false,source:{kind:sourceKind,decisionIds:[decisionId],parentNoteIds:[]}});
+      const v=velocityByPitch?.(p)??velocity; ok(isInt(v,1,127),'Invalid performed velocity');
+      result.push({id,startTick:cursorTick,durationTicks:event.gateTicks,midi:p,velocity:v,locked:false,source:{kind:sourceKind,decisionIds:[decisionId],parentNoteIds:[]}});
     }
   } else if(event.kind==='hold') {
     ok(Array.isArray(event.targetNoteIds)&&event.targetNoteIds.length>0&&new Set(event.targetNoteIds).size===event.targetNoteIds.length,'Missing/duplicate hold target');
@@ -110,7 +111,7 @@ export function validateProject(p:ProjectFile):true {
       ok(!notes.has(n.id),'Duplicate note ID');notes.add(n.id);count++;
       ok(isInt(n.startTick)&&isInt(n.durationTicks,1)&&n.startTick+n.durationTicks<=end,'Invalid note time');
       ok(isInt(n.midi,0,127)&&isInt(n.velocity,1,127),'Invalid note value');
-      ok(n.source&&['jev','manual','derived','fixture'].includes(n.source.kind),'Invalid provenance');
+      ok(n.source&&['jev','manual','derived','fixture','local'].includes(n.source.kind),'Invalid provenance');
       if(n.source.kind==='jev')ok(n.source.decisionIds.length>0,'Live note missing decision ID');
     }
   }

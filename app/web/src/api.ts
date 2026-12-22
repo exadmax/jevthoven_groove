@@ -13,7 +13,7 @@ export interface JobSnapshot {
 export interface ProjectSummary {id:string;title:string;created_at:string;updated_at:string;accepted_revision_id:string|null;lastJobStatus:string|null}
 export interface ProjectDetail {id:string;title:string;createdAt:string;updatedAt:string;
   acceptedRevisionId:string|null;aux:Record<string,unknown>;project:ProjectFile|null;activeJob:JobSnapshot|null}
-export interface Settings {hasKey:boolean;keyFromEnv:boolean;providerMode:'live'|'fixture';model:string;
+export interface Settings {hasKey:boolean;keyFromEnv:boolean;providerMode:'live'|'fixture'|'local';model:string;localConfigured?:boolean;
   limits:Record<string,number>;instruments:{id:string;name:string;roles:string[];program:number}[]}
 
 class ApiError extends Error {

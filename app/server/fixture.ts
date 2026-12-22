@@ -25,6 +25,10 @@ const word = (s:string, ...ws:string[]) => ws.some(w=>new RegExp(`\\b${w}\\b`,'i
  * Fixture-only heuristic so free mode demonstrates idiomatic parameter combos
  * for common genre words. Styles are coordinates — there is no genre table. */
 const GROOVE_PREFS:[RegExp,Record<string,string>][]=[
+  [/funk carioca|baile funk|miami bass|volt mix|funk melody/i,{
+    'drums.kick':'volt','drums.snare':'clap','drums.hats':'eighths','drums.accent':'toms',
+    'bass.rhythm':'volt','bass.pitches':'root_fifth','harmony.attack':'sparse','harmony.density':'light',
+    'lead.register':'mid','lead.density':'medium','lead.syncopation':'mixed'}],
   [/classical|mozart|beethoven|haydn|baroque|sonata/i,{
     'drums.kick':'sparse','drums.snare':'off','drums.hats':'sparse','drums.accent':'none',
     'bass.rhythm':'eighths','bass.pitches':'chord_tones',
@@ -76,6 +80,10 @@ function scoreQuestion(qid:string, q:{criteria:Record<string,string|null>}, stat
   }
   return (key:string):number => {
     const s=0;
+    if(/funk carioca|baile funk|miami bass|volt mix/i.test(prompt)&&qid.startsWith('instrument_')){
+      const preferred:Record<string,string>={instrument_lead:'warm_reed',instrument_bass:'synth_bass',instrument_harmony:'electric_keys',instrument_drums:'drum_kit'};
+      if(preferred[qid])return key===preferred[qid]?3:-1;
+    }
     switch(qid){
       case 'meter':
         if(word(prompt,'waltz','3/4','three four')) return key==='M_3_4'?2:-1;
@@ -87,6 +95,7 @@ function scoreQuestion(qid:string, q:{criteria:Record<string,string|null>}, stat
         if(word(prompt,'slow','sleepy','calm','lo-fi','lofi','ambient','ballad')) center=82;
         if(word(prompt,'blues')) center=86;
         if(word(prompt,'house','acid','techno','dance','driving','electro')) center=124;
+        if(/funk carioca|baile funk|miami bass|volt mix/i.test(prompt))center=128;
         if(word(prompt,'fast','energetic','drum and bass','dnb')) center=150;
         return -Math.abs(bpm-center)/8;
       }
@@ -155,7 +164,7 @@ function scoreQuestion(qid:string, q:{criteria:Record<string,string|null>}, stat
           const isRest=/^rest /.test(desc);
           let sc=segs>=2&&segs<=5?1.2:segs>5?0.6:0.4;
           if(isRest)sc=density==='sparse'?0.2:-1.6;
-          if(key==='B_motif')sc+=1.8;
+          if(key==='B_motif')sc+=/funk carioca|baile funk|miami bass|volt mix/i.test(prompt)?4.0:1.8;
           if(key==='B_hold')sc-=0.4;
           if(lane.role==='bass'){
             const root=chord&&chord.rootPitchClass!==null?['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'][chord.rootPitchClass]:null;

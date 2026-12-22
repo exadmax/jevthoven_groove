@@ -133,9 +133,11 @@ function drumCandidates(params:GrooveParams,cells:number,span:number,seed:number
       driving:r=>[...beatSc,...(r()<0.5?[2]:[])],
       sparse:r=>[0,...sampleN(r,[8,12].filter(x=>x<sc),r()<0.4?1:0)],
       syncopated:r=>[0,...sampleN(r,[3,6,7,10,11,14].filter(x=>x<sc),2)],
+      volt:()=>[0,3,6,8,11,14].filter(x=>x<sc),
       off:()=>[]},rnd);
     const snare=layer(params.snare,{
       backbeat:()=>[4,12].filter(x=>x<sc),
+      clap:()=>[4,12].filter(x=>x<sc),
       third:()=>[8].filter(x=>x<sc),
       syncopated:r=>sampleN(r,[3,6,10,11,14].filter(x=>x<sc),2),
       off:()=>[]},rnd);
@@ -147,12 +149,14 @@ function drumCandidates(params:GrooveParams,cells:number,span:number,seed:number
       off:()=>[]},rnd);
     const acc=layer(params.accent,{
       none:()=>[],
+      toms:()=>[2,5,9,12,15].filter(x=>x<sc),
       clave:r=>{const m=[[0,6,12],[4,10,14],[0,6,10,12]];return m[Math.floor(r()*m.length)].filter(x=>x<sc);},
       open_hat:r=>sampleN(r,[3,7,11,15].filter(x=>x<sc),1+(r()<0.4?1:0)),
       crash:()=>[0]},rnd);
     // humanize: seeded dropout/extra so each candidate is a distinct mask
     const humanize=(arr:number[],r:()=>number,pool:number[]):number[]=>{
       const a=[...arr];
+      if(!a.length)return a;
       if(a.length>1&&r()<0.18)a.splice(Math.floor(r()*a.length),1);
       if(r()<0.12){const ex=sampleN(r,pool.filter(x=>!a.includes(x)),1);a.push(...ex);}
       return a;
@@ -160,10 +164,13 @@ function drumCandidates(params:GrooveParams,cells:number,span:number,seed:number
     const map=new Map<number,number[]>();
     const put=(pos:number,midi:number)=>{const a=map.get(pos)??[];if(!a.includes(midi))a.push(midi);map.set(pos,a);};
     for(const x of humanize(hats,rnd,range(0,sc,2)))put(x,42);
-    for(const x of humanize(kick,rnd,beatSc))put(x,36);
-    for(const x of humanize(snare,rnd,[2,4,6,10,12,14].filter(v=>v<sc)))put(x,38);
-    for(const x of acc)put(x,params.accent==='clave'?37:params.accent==='open_hat'?46:49);
-    if(!map.size)put(0,42);
+    for(const x of (params.kick==='volt'?kick:humanize(kick,rnd,beatSc)))put(x,36);
+    for(const x of (params.snare==='clap'?snare:humanize(snare,rnd,[2,4,6,10,12,14].filter(v=>v<sc))))put(x,params.snare==='clap'?39:38);
+    for(const [i,x] of acc.entries()){
+      if(params.accent==='open_hat'&&map.get(x)?.includes(42))map.set(x,map.get(x)!.filter(p=>p!==42));
+      put(x,params.accent==='clave'?37:params.accent==='open_hat'?46:params.accent==='toms'?[45,47,50][i%3]:49);
+    }
+    if(!map.size){out.push({id:`B_d${ci}`,events:[{kind:'rest',pitches:[],durationTicks:span,gateTicks:0}],stepTicks:span});continue;}
     const pos=[...map.keys()].sort((a,b)=>a-b);
     const segs:Seg[]=[];let prev=0;
     for(const [i,p] of pos.entries()){
@@ -183,6 +190,23 @@ function drumCandidates(params:GrooveParams,cells:number,span:number,seed:number
 /** bass: onset schedule × pitch logic. */
 function bassCandidates(params:GrooveParams,cells:number,span:number,rootPc:number,
     chordPcs:number[],scalePcs:number[],low:number,high:number,seed:number,count:number):BarCandidate[]{
+  if(params.rhythm==='volt'){
+    const sc=cells*2, starts=[0,3,6,8,11,14].filter(x=>x<sc);
+    return Array.from({length:count},(_,ci)=>{
+      const segs:Seg[]=[];let prev=0;
+      for(const [i,o] of starts.entries()){
+        if(o>prev)segs.push([(o-prev)/2,'rest']);
+        const next=starts[i+1]??sc;
+        const length=Math.min(i===0||i===3?2:1,next-o);
+        const offset=i===2?12:i===4&&params.pitches!=='root'?7:0;
+        const pitch=placePc(rootPc,low,Math.min(high,low+12))+offset;
+        segs.push([length/2,[Math.min(high,pitch)]]);
+        prev=o+length;
+      }
+      if(prev<sc)segs.push([(sc-prev)/2,'rest']);
+      return {id:`B_b${ci}`,events:segsToEvents(segs,cells,span),stepTicks:span};
+    });
+  }
   const beatCells=range(0,cells,2);
   const thirdOff=chordPcs.length>1?((chordPcs[1]-rootPc+12)%12):4;
   const schedules:Record<string,(rnd:()=>number)=>number[]>={
@@ -287,14 +311,14 @@ export function barCandidatesFor(args:{
   const push=(id:string,events:BarEvent[])=>{if(events.length)out.push({id,events,stepTicks:span});};
 
   if(role==='lead'){
-    const range=LANE_RANGES.lead;
-    const anchor=args.lastPitch??range.anchor;
+    const range=params.register==='mid'?{low:60,high:72,anchor:64}:LANE_RANGES.lead;
+    const anchor=Math.min(range.high,Math.max(range.low,args.lastPitch??range.anchor));
     const rhythms=leadRhythmsFor(table,params);
     for(const [ri,r] of rhythms.entries())
       for(const c of CONTOURS)
         push(`B_r${ri}_${c}`,renderLeadBar(r,c,{anchor,chordPcs,scalePcs,low:range.low,high:range.high,
           span,cells,seed:args.seed+ri*97+c.length*13}));
-    if(args.motif&&args.motif.length>=2){
+    if(args.motif&&args.motif.length>=2&&args.motif.every(n=>n.midi>=range.low&&n.midi<=range.high)){
       const evs:BarEvent[]=[];let off=0;
       for(const n of args.motif){
         if(n.startTick>off)evs.push({kind:'rest',pitches:[],durationTicks:n.startTick-off,gateTicks:0});

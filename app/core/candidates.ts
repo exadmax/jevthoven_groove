@@ -3,7 +3,7 @@ import {ok, isInt} from './canon.js';
 import {STRAIGHT_SPANS} from './time.js';
 import type {EventCandidate, HarmonySlot, LaneRole} from './types.js';
 
-export const CANDIDATE_VERSION = 'candidates.v1';
+export const CANDIDATE_VERSION = 'candidates.game.v2';
 
 export const NOTE_NAMES = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
 export const noteName = (p:number):string => `${NOTE_NAMES[p%12]}${Math.floor(p/12)-1}`;
@@ -22,7 +22,7 @@ export const DRUM_MASKS:number[][] = [
   [36,42],[38,42],[36,46],[38,46],[36,38],[36,38,42],[36,49],[38,49],[36,38,49]
 ];
 export const DRUM_NAMES:Record<number,string> = {
-  36:'kick',37:'rim click',38:'snare',39:'clap',42:'closed hat',46:'open hat',49:'crash'
+  36:'kick',37:'rim click',38:'snare',39:'clap',42:'closed hat',45:'low tom',46:'open hat',47:'mid tom',49:'crash',50:'high tom'
 };
 
 /** Curated instrument bank. program = GM export mapping (0-based), not a realism claim. */
@@ -37,6 +37,7 @@ export const INSTRUMENTS:InstrumentDef[] = [
   {id:'pluck',name:'Pluck',program:24,polyphonic:true,roles:['lead','harmony'],description:'short plucked tone'},
   {id:'round_bass',name:'Round bass',program:33,polyphonic:false,roles:['bass'],description:'rounded bass'},
   {id:'synth_bass',name:'Synth bass',program:38,polyphonic:false,roles:['bass'],description:'electronic bass'},
+  {id:'warm_reed',name:'Warm reed FM',program:71,polyphonic:false,roles:['lead'],description:'warm woodwind-like lead in the middle register'},
   {id:'soft_lead',name:'Soft lead',program:80,polyphonic:false,roles:['lead'],description:'rounded melody voice'},
   {id:'bright_lead',name:'Bright lead',program:81,polyphonic:false,roles:['lead'],description:'cutting electronic melody voice'},
   {id:'drum_kit',name:'Drum kit',program:0,polyphonic:true,roles:['drums'],description:'kick/snare/hats/clap/crash'}

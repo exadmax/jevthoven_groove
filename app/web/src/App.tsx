@@ -55,7 +55,7 @@ export function App(){
     <div className="topbar">
       <div className="title"><img className="logo" src="/icon.jpg" alt="Jevthoven" /></div>
       {health&&<span className={`badge ${health.providerMode==='fixture'?'fixture':'live'}`}>
-        {health.providerMode==='fixture'?'fixture provider':'live jev'}</span>}
+        {health.providerMode==='fixture'?'offline rules':health.providerMode==='local'?'local model':'live jev'}</span>}
       {detail&&screen!=='home'&&<span className="kv"><b>{detail.title}</b></span>}
       {detail?.project&&<span className={`badge ${detail.project.generation.provenance==='fixture'?'fixture':'live'}`}>
         {detail.project.generation.provenance}</span>}

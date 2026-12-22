@@ -20,3 +20,8 @@ venv
 /GEMINI.md
 /QWEN.md
 /SPEC.md
+
+/npm-cache/
+
+__pycache__/
+*.pyc

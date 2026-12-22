@@ -8,7 +8,7 @@ export function SettingsModal({onClose}:{onClose:()=>void}){
   const [saved,setSaved]=useState(false);
   useEffect(()=>{api.settings().then(setS).catch(()=>{});},[]);
   const save=async(patch:{apiKey?:string;providerMode?:string})=>{
-    try{setS(await api.saveSettings(patch));setSaved(true);setTimeout(()=>setSaved(false),1500);}
+    try{await api.saveSettings(patch);setS(await api.settings());setSaved(true);setTimeout(()=>setSaved(false),1500);}
     catch{/* surfaced via toast-free inline */}
   };
   return <div className="modal" onClick={e=>{if(e.target===e.currentTarget)onClose();}}>
@@ -28,12 +28,13 @@ export function SettingsModal({onClose}:{onClose:()=>void}){
           <span className="kv">Provider mode:</span>
           <select value={s.providerMode} onChange={e=>save({providerMode:e.target.value})}>
             <option value="live">live (calls api.typesafe.ai)</option>
-            <option value="fixture">fixture (synthetic, no credits)</option>
+            <option value="fixture">offline rules (no credits)</option>
+            <option value="local">local model (Ollama / LM Studio)</option>
           </select>
           {saved&&<span className="badge live">saved</span>}
         </div>
         <div className="dim" style={{fontSize:12}}>
-          Fixture mode generates deterministic synthetic music for development — no API credits spent.
+          Offline rules are deterministic, no external API. Local mode requires LOCAL_MUSIC_MODEL and a loopback endpoint.
           Live mode spends TypeSafe credits: roughly one request per musical event.
         </div>
       </>}
