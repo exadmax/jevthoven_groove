@@ -93,7 +93,8 @@
     "provenance": {
       "enum": [
         "live",
-        "synthetic"
+        "synthetic",
+        "local"
       ]
     }
   },

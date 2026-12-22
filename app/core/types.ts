@@ -1,6 +1,6 @@
 /** Application contracts. No dependency on the provider SDK or browser framework. */
 export type LaneRole = 'lead' | 'bass' | 'harmony' | 'drums';
-export type SourceKind = 'jev' | 'manual' | 'derived' | 'fixture';
+export type SourceKind = 'jev' | 'manual' | 'derived' | 'fixture' | 'local';
 export interface Source { kind: SourceKind; decisionIds: string[]; parentNoteIds: string[] }
 export interface Note {
   id: string; startTick: number; durationTicks: number; midi: number;
@@ -24,7 +24,7 @@ export interface ProjectFile {
   swing: {mode:'straight'|'light'|'shuffle'|'custom'; ratio:number};
   lengthBars: number; sections: Section[]; harmonicPlan: HarmonySlot[]; tracks: Track[];
   generation: {
-    provenance:'live'|'fixture'|'mixed'|'manual'; model:string; candidateVersion:string;
+    provenance:'live'|'fixture'|'mixed'|'manual'|'local'; model:string; candidateVersion:string;
     contextMode:'full'|'explicit_rolling';
     selection:{mode:'model'|'sample';temperature:number;seed:number};
     partial:boolean; requestedLengthBars:number;
@@ -62,7 +62,7 @@ export interface DecisionReceipt {
   questionId:string; providerChoice:string; selectedChoice:string;
   selectionMode:'model'|'sample'; seedBefore:number; seedAfter:number;
   usage:{inputTokens:number;outputTokens:number;complete:boolean}; latencyMs:number;
-  provenance:'live'|'synthetic';
+  provenance:'live'|'synthetic'|'local';
 }
 export type JobStatus='queued'|'planning'|'composing'|'pausing'|'paused'|'retry_wait'|'interrupted'|'failed'|'cancelled'|'completed';
 export interface PendingDecision {

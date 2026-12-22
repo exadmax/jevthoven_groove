@@ -4,6 +4,7 @@
 import * as Tone from 'tone';
 import type {ProjectFile, Track, Note} from '@core/types.js';
 import {performedNote, barTicks} from '@core/time.js';
+import {drumSample} from './drums.js';
 
 export interface Engine {
   load(p:ProjectFile):void;
@@ -16,9 +17,15 @@ export interface Engine {
   onTick?:(tick:number)=>void;
 }
 
-const synthFor=(t:Track):Tone.PolySynth|Tone.MembraneSynth|Tone.NoiseSynth=>{
+const synthFor=(t:Track):Tone.PolySynth|Tone.Sampler=>{
   if(t.role==='drums'){
-    return new Tone.PolySynth(Tone.MembraneSynth,{volume:-6});
+    const urls:Record<number,AudioBuffer>={};
+    for(const midi of [36,37,38,39,42,45,46,47,49,50]){
+      const samples=drumSample(midi,22050);
+      const buffer=Tone.getContext().rawContext.createBuffer(1,samples.length,22050);
+      buffer.getChannelData(0).set(samples);urls[midi]=buffer;
+    }
+    return new Tone.Sampler({urls,attack:0,release:.025});
   }
   const inst=t.instrumentId;
   const osc:Tone.ToneOscillatorType=
@@ -33,7 +40,7 @@ const synthFor=(t:Track):Tone.PolySynth|Tone.MembraneSynth|Tone.NoiseSynth=>{
 
 export function createEngine():Engine {
   let project:ProjectFile|null=null;
-  let synths=new Map<string,Tone.PolySynth|Tone.MembraneSynth|Tone.NoiseSynth>();
+  let synths=new Map<string,Tone.PolySynth|Tone.Sampler>();
   let gainNodes=new Map<string,Tone.Gain>();
   let partIds:number[]=[];
   let raf=0;
@@ -54,7 +61,7 @@ export function createEngine():Engine {
         synths.set(t.id,s);gainNodes.set(t.id,g);
       }
       Tone.Transport.bpm.value=p.tempoBpm;
-      Tone.Transport.swing=p.meter.denominator===8?0:p.swing.ratio>.5?(p.swing.ratio-.5)*2:0;
+      Tone.Transport.swing=0; // performedNote already materializes swing
       Tone.Transport.swingSubdivision='8n';
       Tone.Transport.timeSignature=[p.meter.numerator,p.meter.denominator];
     },
@@ -74,17 +81,17 @@ export function createEngine():Engine {
           if(pn.startTick<fromTick)continue;
           const freq=Tone.Frequency(n.midi,'midi').toFrequency();
           const id=Tone.Transport.schedule(time=>{
-            s.triggerAttackRelease(freq,dur,time,Tone.dbToGain((n.velocity-70)/30));
+            s.triggerAttackRelease(freq,t.role==='drums'?Math.max(dur,n.midi===36?.27:.16):dur,time,n.velocity/127);
           },start);
           partIds.push(id);
         }
       }
       const end=p.lengthBars*bt*secPerTick;
       if(loopOn){
-        loopEnd=loopEnd||end;
+        const endTick=Math.min(p.lengthBars*bt,loopEnd||p.lengthBars*bt);
         Tone.Transport.loop=true;
         Tone.Transport.loopStart=loopStart*secPerTick;
-        Tone.Transport.loopEnd=loopEnd*secPerTick;
+        Tone.Transport.loopEnd=endTick*secPerTick;
       } else {
         Tone.Transport.loop=false;
         partIds.push(Tone.Transport.schedule(()=>engine.stop(),end+.05));

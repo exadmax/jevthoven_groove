@@ -15,7 +15,7 @@ function trackBytes(events:Ev[],totalTick:number):Buffer{
   bs.push(...vlq(Math.max(last,totalTick)-last),255,47,0);return chunk('MTrk',bs);
 }
 /** Export project as SMF format 1, PPQ 480, performed (swing-materialized) ticks. */
-export function encodeSMF(project:ProjectFile):Buffer{
+export function encodeSMF(project:ProjectFile,options:{loopMarkers?:boolean}={}):Buffer{
   validateProject(project);const end=barTicks(project.meter)*project.lengthBars;
   const us=Math.round(60000000/project.tempoBpm),header=Buffer.alloc(6);
   header.writeUInt16BE(1,0);header.writeUInt16BE(project.tracks.length+1,2);header.writeUInt16BE(480,4);
@@ -24,11 +24,16 @@ export function encodeSMF(project:ProjectFile):Buffer{
     {tick:0,priority:0,seq:1,bytes:[255,81,3,(us>>>16)&255,(us>>>8)&255,us&255]},
     {tick:0,priority:0,seq:2,bytes:[255,88,4,project.meter.numerator,Math.log2(project.meter.denominator),24,8]}
   ];
+  if(options.loopMarkers)conductor.push(
+    {tick:0,priority:0,seq:3,bytes:textMeta(6,'loopStart')},
+    {tick:end,priority:0,seq:4,bytes:textMeta(6,'loopEnd')});
   const tracks=[trackBytes(conductor,end)];
   for(const tr of project.tracks){
     let seq=0;const es:Ev[]=[{tick:0,priority:0,seq:seq++,bytes:textMeta(3,tr.name)}];
     if(tr.role!=='drums')es.push({tick:0,priority:1,seq:seq++,bytes:[192|tr.channel,tr.program]});
     for(const n of tr.notes){const pn=performedNote(n,project.swing.ratio);
+      // Game loop export reserves a small release guard at the seam; editor notes unchanged.
+      if(options.loopMarkers){const limit=end-24; if(pn.startTick<limit)pn.durationTicks=Math.min(pn.durationTicks,limit-pn.startTick);}
       es.push({tick:pn.startTick,priority:3,seq:seq++,bytes:[144|tr.channel,pn.midi,pn.velocity]});
       es.push({tick:pn.startTick+pn.durationTicks,priority:2,seq:seq++,bytes:[128|tr.channel,pn.midi,0]});
     }

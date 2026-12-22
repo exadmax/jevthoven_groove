@@ -17,7 +17,7 @@ function loadDotEnv(path:string):Record<string,string> {
 
 export interface AppConfig {
   host:string; port:number; appOrigin:string; dataDir:string;
-  model:string; providerMode:'live'|'fixture';
+  model:string; localEndpoint:string; localModel:string; providerMode:'live'|'fixture'|'local';
   maxJobAttempts:number; maxProviderBodyBytes:number;
   providerAttemptTimeoutMs:number; providerMaxAttemptsPerDecision:number;
   liveJev:boolean; version:string;
@@ -33,7 +33,9 @@ export function loadConfig():AppConfig {
     appOrigin: env.APP_ORIGIN || '',
     dataDir,
     model: env.JEV_MODEL || 'jev-latest',
-    providerMode: env.JEV_PROVIDER==='fixture' ? 'fixture' : 'live',
+    localEndpoint:env.LOCAL_MUSIC_ENDPOINT||'http://127.0.0.1:11434/v1/chat/completions',
+    localModel:env.LOCAL_MUSIC_MODEL||'',
+    providerMode: env.JEV_PROVIDER==='fixture'?'fixture':env.JEV_PROVIDER==='local'?'local':env.JEV_PROVIDER==='live'||env.TYPESAFE_API_KEY?'live':'fixture',
     maxJobAttempts: parseInt(env.MAX_JOB_ATTEMPTS || '12000',10),
     maxProviderBodyBytes: parseInt(env.MAX_PROVIDER_BODY_BYTES || '2097152',10),
     providerAttemptTimeoutMs: parseInt(env.PROVIDER_ATTEMPT_TIMEOUT_MS || '45000',10),
@@ -44,7 +46,7 @@ export function loadConfig():AppConfig {
 }
 
 /** Stored operator settings (API key etc.) — lives in data/, never exported. */
-interface StoredConfig { apiKey?:string; providerMode?:'live'|'fixture' }
+interface StoredConfig { apiKey?:string; providerMode?:'live'|'fixture'|'local' }
 function settingsPath(cfg:AppConfig){ return join(cfg.dataDir,'settings.json'); }
 export function readStored(cfg:AppConfig):StoredConfig {
   try { return JSON.parse(readFileSync(settingsPath(cfg),'utf8')); } catch { return {}; }
@@ -58,8 +60,9 @@ export function effectiveKey(cfg:AppConfig):string|undefined {
 }
 export const hasEnvKey = () => !!env.TYPESAFE_API_KEY;
 /** Env JEV_PROVIDER wins; otherwise the operator's stored choice; default live. */
-export function effectiveMode(cfg:AppConfig):'live'|'fixture' {
+export function effectiveMode(cfg:AppConfig):'live'|'fixture'|'local' {
   if(env.JEV_PROVIDER==='fixture')return 'fixture';
   if(env.JEV_PROVIDER==='live')return 'live';
+  if(env.JEV_PROVIDER==='local')return 'local';
   return readStored(cfg).providerMode ?? cfg.providerMode;
 }

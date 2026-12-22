@@ -20,9 +20,11 @@ import {selectChoice} from '../core/selection.js';
 import {applyEvent, nextLane, isEditable, isProtected, protectedCoveringEnd,
   nextProtectedStart, holdableNotes, assertPreserved, validateProject, frontierBars} from '../core/score.js';
 import {removeEditableNotes} from '../core/edits.js';
+import {performedVelocity} from '../core/expression.js';
 import {ProviderError} from './provider.js';
 import type {EventBus} from './events.js';
 import {FixtureProvider} from './fixture.js';
+import {LocalProvider} from './local-provider.js';
 
 export const newId = (p:string) => `${p}_${randomBytes(9).toString('base64url')}`;
 const now = () => new Date().toISOString();
@@ -111,8 +113,8 @@ export class JobRunner {
         title:(instruction||'Untitled').slice(0,60),createdAt:now(),updatedAt:now(),
         prompt:instruction,ppq:480,tempoBpm:100,meter:{numerator:4,denominator:4},
         swing:{mode:'straight',ratio:.5},lengthBars:16,sections:[],harmonicPlan:[],tracks:[],
-        generation:{provenance:this.provider() instanceof FixtureProvider?'fixture':'live',
-          model:this.cfg.model,candidateVersion:CANDIDATE_VERSION,contextMode:'full',
+        generation:{provenance:this.provider() instanceof FixtureProvider?'fixture':this.provider() instanceof LocalProvider?'local':'live',
+          model:this.provider() instanceof LocalProvider?'local:'+this.cfg.localModel:this.cfg.model,candidateVersion:CANDIDATE_VERSION,contextMode:'full',
           selection:{mode:overrides.selectionMode??'model',temperature:overrides.temperature??.8,
             seed:overrides.seed??(hashInt32(commandId))},
           partial:false,requestedLengthBars:16,history:[]}};
@@ -499,7 +501,7 @@ export class JobRunner {
           selectedChoice:selected,selectionMode:mode,seedBefore,seedAfter,
           usage:{inputTokens:usage.input_tokens,outputTokens:usage.output_tokens,complete:true},
           latencyMs:result.receipt.latencyMs,
-          provenance:this.provider() instanceof FixtureProvider?'synthetic':'live'});
+          provenance:result.receipt.response.model.startsWith('local:')?'local':result.receipt.response.model==='jev-fixture-synthetic'?'synthetic':'live'});
       };
 
       switch(pending.kind){
@@ -600,7 +602,7 @@ export class JobRunner {
           ok(cand,'Selected option missing from persisted candidates');
           const track=job.draft.tracks.find(t=>t.id===pending.laneId!)!;
           const boundary=pending.boundary??barTicks(job.draft.meter)*job.draft.lengthBars;
-          const sourceKind=this.provider() instanceof FixtureProvider?'fixture':'jev';
+          const sourceKind=result.receipt.response.model.startsWith('local:')?'local':result.receipt.response.model==='jev-fixture-synthetic'?'fixture':'jev';
           let appliedCursor:number;
           if(isBarCandidate(cand)){
             let cur=pending.cursorTick!;
@@ -609,13 +611,13 @@ export class JobRunner {
               const ec:EventCandidate={id:`${cand.id}:${si}`,kind:ev.kind,pitches:ev.pitches,
                 stepTicks:ev.durationTicks,gateTicks:ev.gateTicks,targetNoteIds:ev.targetNoteIds};
               const applied=applyEvent(track.notes,cur,ec,`${pending.decisionId}:${si}`,
-                {sourceKind,velocity:84,boundaryTick:boundary});
+                {sourceKind,velocityByPitch:p=>performedVelocity(track.role,p,cur,barTicks(job.draft.meter),seedBefore),boundaryTick:boundary});
               track.notes=applied.notes;cur=applied.cursorTick;
             }
             appliedCursor=cur;
           } else {
             const applied=applyEvent(track.notes,pending.cursorTick!,cand as EventCandidate,pending.decisionId,
-              {sourceKind,velocity:84,boundaryTick:boundary});
+              {sourceKind,velocityByPitch:p=>performedVelocity(track.role,p,pending.cursorTick!,barTicks(job.draft.meter),seedBefore),boundaryTick:boundary});
             track.notes=applied.notes;appliedCursor=applied.cursorTick;
           }
           rt.laneCursors[pending.laneId!]=appliedCursor;

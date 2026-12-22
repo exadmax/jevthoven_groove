@@ -283,7 +283,8 @@
                         "jev",
                         "manual",
                         "derived",
-                        "fixture"
+                        "fixture",
+                        "local"
                       ]
                     },
                     "decisionIds": {
@@ -354,7 +355,8 @@
             "live",
             "fixture",
             "mixed",
-            "manual"
+            "manual",
+            "local"
           ]
         },
         "model": {

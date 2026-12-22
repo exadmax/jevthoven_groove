@@ -22,7 +22,7 @@ Honest boundaries of this build. None of these are disguised.
 
 ## Provider behavior
 
-- Only `jev-latest` (TypeSafe System One `choice` questions) is supported.
+- Live TypeSafe mode supports `jev-latest`. The game-music fork adds an optional loopback OpenAI-compatible model adapter; protocol tested with a mock, actual model quality not yet verified.
 - Transient provider failures retry with backoff up to a per-decision bound; jobs surface
   `retry_wait`/`paused`/`failed` states honestly instead of swallowing errors.
 - No streaming provider responses — each decision is one request/response.

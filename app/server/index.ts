@@ -10,6 +10,7 @@ import {EventBus} from './events.js';
 import {JobRunner} from './jobs.js';
 import {buildRouter} from './routes.js';
 import {LiveProvider} from './provider.js';
+import {LocalProvider} from './local-provider.js';
 import {FixtureProvider} from './fixture.js';
 import type {DecisionProvider} from '../core/types.js';
 
@@ -20,6 +21,7 @@ export function createServer(overrides:Partial<AppConfig>={}) {
   const fixture=new FixtureProvider();
   const providerFor=():DecisionProvider|null=>{
     if(effectiveMode(cfg)==='fixture')return fixture;
+    if(effectiveMode(cfg)==='local')return cfg.localModel?new LocalProvider(cfg):null;
     const key=effectiveKey(cfg);
     return key?new LiveProvider(cfg,key):null;
   };
