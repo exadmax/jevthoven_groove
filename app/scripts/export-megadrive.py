@@ -77,7 +77,7 @@ def main():
     a=argparse.ArgumentParser(description=__doc__)
     a.add_argument('midi',type=Path);a.add_argument('vgm',type=Path)
     a.add_argument('--converter',required=True,type=Path,help='local scripts/genvgm.py from midi2vgm')
-    a.add_argument('--percussion',choices=['pcm','psg'],default='pcm')
+    a.add_argument('--percussion',choices=['pcm','psg'],default='psg')
     a.add_argument('--xgmtool',type=Path,help='optional local SGDK xgmtool executable')
     args=a.parse_args();samples=loop_samples(args.midi)
     if args.midi.resolve()==args.vgm.resolve() or args.vgm.exists():raise ValueError("choose a new output VGM path")
