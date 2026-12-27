@@ -27,6 +27,40 @@ protocol-tested against a local mock; no actual Ollama/LM Studio model was
 run in the development environment. Live TypeSafe requires explicitly selecting
 live and configuring a key.
 
+## Procedural game-loop engine (no provider call)
+
+`app/core/game-loop.ts` generates an original loop directly from a seed and
+groove parameters — no model, API key, samples or external material. The
+default preset expresses a generic 90s funk carioca / Miami bass reference as
+groove-axis coordinates only: recurring kick syncopation with the bass locked
+to the same onsets, electronic clap on beats 2 and 4, tom call-and-response,
+eighth-note hats, light comping harmony and a warm mid-register lead.
+
+```sh
+cd app
+node --import tsx scripts/game-loop.mjs /tmp/game-loop --bars 16 --bpm 128 --seed 42
+```
+
+- `--bars` accepts exactly 8, 16 or 32; every bar and the whole loop close
+  exactly (16 bars at 128 BPM = 30,720 ticks = 30 s at PPQ 480).
+- The same seed and parameters reproduce the project and the exported MIDI
+  byte-for-byte; a different seed renders a different loop.
+- Project identity and CLI file stem include the normalized musical
+  configuration (`game-loop-<bars>bars-<bpm>bpm-seed<seed>-tonic<n>-<hash>`,
+  where the hash fingerprints bars, BPM, seed, tonic, title and the merged
+  groove parameters). Distinct tonics or groove options never collide or
+  overwrite each other in one output directory; equivalent spellings
+  (omitted vs explicit defaults) normalize to the same identity.
+- Per-lane groove axes can be overridden in code via
+  `generateGameLoop({groove: {drums: {kick: 'sparse', ...}}})`.
+- `encodeGameLoopSMF` writes loopStart/loopEnd markers, an exact track end
+  with the release guard at the seam, and the drum lane split into separate
+  MIDI tracks per piece (Kick, Clap/Snare, Hats, Toms/Accents, all on the
+  percussion channel), alongside Bass, Harmony and Lead.
+- Provenance is recorded as `derived` with model `procedural-game-loop`;
+  generated output is never presented as model output. Musical taste is not
+  asserted by the tests — listen before shipping.
+
 ## Video-game exports
 
 Use **Export MIDI** from the editor to get the complete SMF, loopStart/loopEnd

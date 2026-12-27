@@ -16,8 +16,13 @@ are retained. It works with the existing piano roll and score format.
   a locally configured Ollama or LM Studio server; the adapter validates candidate
   IDs and refuses invalid choices. Local model probabilities are one-hot and
   confidence is not calibrated. No external API credits used in offline mode.
+- Procedural game-loop engine (`app/core/game-loop.ts`): seed + groove
+  parameters generate an original 8/16/32-bar loop closing exactly, with no
+  provider call; the same seed reproduces the MIDI byte-for-byte. See the
+  [game-music guide](docs/GAME_MUSIC.md).
 - Game-loop SMF export includes loopStart/loopEnd markers and exact track end,
-  with a short end-note release guard. Oversized/invalid VGM exports are refused.
+  with a short end-note release guard, and can split the drum lane into
+  separate MIDI tracks per piece. Oversized/invalid VGM exports are refused.
 - Experimental optional Mega Drive VGM export (YM2612 + PSG or synthesized PCM).
   XGM conversion uses an explicitly supplied local SGDK xgmtool; the console
   ROM still needs playback/loop/SFX testing. See [game-music guide](docs/GAME_MUSIC.md).
