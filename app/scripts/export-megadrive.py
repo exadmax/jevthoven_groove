@@ -209,41 +209,103 @@ def prepare_pcm_converter(source, folder):
     return target
 
 def verify_xgm1(path, samples):
-    """Validate uncompressed XGM 1.01 command stream and loop at exactly
-    the grid end, using SGDK bin/xgm.txt. This is not a console test."""
+    """Validate uncompressed XGM 1.01 (SGDK bin/xgm.txt) and a terminal
+    loop at exactly the grid end. This is not a console test.
+
+    Strictly checks: ident and version 0x01; flags (PAL bit, GD3 bit,
+    multi-track rejected as unsupported here, reserved bits zero);
+    sample table entries (empty sentinel address $FFFF with size $0000
+    or $0001 -- the spec text says $0001 but the real SGDK XGMTool emits
+    $0000; neither is referenceable -- or offset+size inside the SLEN
+    sample block, in 256-byte units);
+    sample/music block bounds; optional GD3 block present exactly when
+    flagged and ending the file; command bounds; no premature END
+    ($7F); exactly one loop command ($7E) as the final command, back to
+    offset 0 after exactly the expected frames; at most one PCM start
+    per frame, with sample id 0 treated as channel stop, not a start."""
     p=Path(path).read_bytes()
-    if p[:4]!=b'XGM ' or len(p)<0x108:raise ValueError('Not an XGM1 file')
-    size=struct.unpack_from('<H',p,0x100)[0]*256
-    fps=50 if p[0x103]&1 else 60
-    start=0x108+size
-    if start>len(p):raise ValueError('Invalid XGM sample table length')
-    length=struct.unpack_from('<I',p,start-4)[0]
+    if len(p)<0x104 or p[:4]!=b'XGM ':raise ValueError('Not an XGM1 file')
+    if not isinstance(samples,int) or samples<=0:
+        raise ValueError('Expected loop length must be a positive sample count')
+    slen_units=struct.unpack_from('<H',p,0x100)[0]
+    version=p[0x102];flags=p[0x103]
+    if version!=0x01:raise ValueError(f'Unsupported XGM version {version:#x}, expected 0x01')
+    if flags&0xF8:raise ValueError(f'XGM reserved flag bits set: {flags:#x}')
+    if flags&0x04:raise ValueError('Multi-track XGM not supported by this verifier')
+    fps=50 if flags&1 else 60
+    has_gd3=bool(flags&0x02)
+    entries=[]
+    for sid in range(1,64):
+        offset,size=struct.unpack_from('<HH',p,4+(sid-1)*4)
+        if offset==0xFFFF:
+            if size not in (0,1):
+                raise ValueError(f'Sample {sid}: empty entry must have size $0000 or $0001, got {size}')
+            entries.append(None)
+        elif size==0 or offset+size>slen_units:
+            raise ValueError(f'Sample {sid}: offset {offset} + size {size} outside '
+                             f'sample block of {slen_units} units')
+        else:
+            entries.append((offset,size))
+    sample_bytes=slen_units*256
+    mlen_at=0x104+sample_bytes
+    if mlen_at+4>len(p):raise ValueError('Truncated XGM sample block')
+    length=struct.unpack_from('<I',p,mlen_at)[0]
+    start=mlen_at+4
+    if length==0:raise ValueError('Empty XGM music block')
     if start+length>len(p):raise ValueError('Truncated XGM music')
-    data=p[start:start+length];pos=frames=pcm_starts=0
-    starts_at=set();loops=[];boundaries=set()
+    tail=p[start+length:]
+    if has_gd3:
+        if len(tail)<12 or tail[:4]!=b'Gd3 ':
+            raise ValueError('GD3 flag set but no GD3 block after music data')
+        gd3_length=struct.unpack_from('<I',tail,8)[0]
+        if 12+gd3_length!=len(tail):
+            raise ValueError('GD3 block length does not end the file')
+    elif tail:
+        raise ValueError('Trailing bytes after XGM music data without GD3 flag')
+    data=p[start:start+length];pos=frames=pcm_starts=pcm_stops=0
+    starts_at=set();loop=None;ended=False
     while pos<len(data):
-        boundaries.add(pos);op=data[pos]
+        op=data[pos]
+        if ended:
+            raise ValueError('Bytes after final XGM END command')
+        if loop is not None and op!=0x7f:
+            raise ValueError('Command between XGM loop and final END: '
+                             'only one final END may follow the loop')
         if op==0:frames+=1;n=1
         elif op==0x7e:
             if pos+4>len(data):raise ValueError('Truncated XGM loop')
-            loops.append((frames,int.from_bytes(data[pos+1:pos+4],'little')));n=4
-        elif op==0x7f:n=1
-        elif op>>4 in (1,4):n=2+(op&15)
-        elif op>>4 in (2,3):n=1+2*((op&15)+1)
+            loop=(frames,int.from_bytes(data[pos+1:pos+4],'little'));n=4
+        elif op==0x7f:
+            if loop is None:
+                raise ValueError('Premature XGM END command before terminal loop')
+            ended=True;n=1
+        elif op>>4 in (1,4):
+            n=2+(op&15)
+            if pos+n>len(data):raise ValueError('Truncated XGM register command')
+        elif op>>4 in (2,3):
+            n=1+2*((op&15)+1)
+            if pos+n>len(data):raise ValueError('Truncated XGM register command')
         elif op>>4==5:
-            if frames in starts_at:raise ValueError('More than one PCM start in a video frame')
             if pos+2>len(data):raise ValueError('Truncated PCM command')
             sid=data[pos+1]
             if sid>63:raise ValueError('PCM ID outside XGM1 table')
-            if sid and struct.unpack_from('<H',p,4+(sid-1)*4)[0]==65535:raise ValueError('PCM ID refers to empty sample')
-            pcm_starts+=1;starts_at.add(frames);n=2
+            if sid==0:
+                pcm_stops+=1
+            else:
+                if frames in starts_at:raise ValueError('More than one PCM start in a video frame')
+                if entries[sid-1] is None:raise ValueError('PCM ID refers to empty sample')
+                pcm_starts+=1;starts_at.add(frames)
+            n=2
         else:raise ValueError(f'Unknown XGM command {op:#x}')
         pos+=n
     if pos!=len(data):raise ValueError('Truncated XGM command')
     expected=round(samples*fps/44100)
-    if frames!=expected or loops!=[(expected,0)] or 0 not in boundaries:
-        raise ValueError(f'XGM loop mismatch: {frames=} {expected=} {loops=}')
-    return {'frames':frames,'fps':fps,'loop_command':loops[0],'pcm_starts':pcm_starts}
+    if expected<=0:raise ValueError('Expected loop length rounds to zero frames')
+    if loop is None:raise ValueError('Missing terminal XGM loop command')
+    if frames!=expected or loop!=(expected,0):
+        raise ValueError(f'XGM loop mismatch: {frames=} {expected=} loop={loop}')
+    return {'frames':frames,'fps':fps,'loop_command':loop,'final_end':ended,
+            'pcm_starts':pcm_starts,'pcm_stops':pcm_stops,'gd3':has_gd3}
 
 def create_drumkit(folder):
     rate=22050
