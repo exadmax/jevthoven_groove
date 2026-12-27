@@ -24,7 +24,7 @@ export interface ProjectFile {
   swing: {mode:'straight'|'light'|'shuffle'|'custom'; ratio:number};
   lengthBars: number; sections: Section[]; harmonicPlan: HarmonySlot[]; tracks: Track[];
   generation: {
-    provenance:'live'|'fixture'|'mixed'|'manual'|'local'; model:string; candidateVersion:string;
+    provenance:'live'|'fixture'|'mixed'|'manual'|'local'|'derived'; model:string; candidateVersion:string;
     contextMode:'full'|'explicit_rolling';
     selection:{mode:'model'|'sample';temperature:number;seed:number};
     partial:boolean; requestedLengthBars:number;

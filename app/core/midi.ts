@@ -14,11 +14,28 @@ function trackBytes(events:Ev[],totalTick:number):Buffer{
   for(const e of events){bs.push(...vlq(e.tick-last),...e.bytes);last=e.tick;}
   bs.push(...vlq(Math.max(last,totalTick)-last),255,47,0);return chunk('MTrk',bs);
 }
-/** Export project as SMF format 1, PPQ 480, performed (swing-materialized) ticks. */
-export function encodeSMF(project:ProjectFile,options:{loopMarkers?:boolean}={}):Buffer{
+/** Drum-piece groups for split-track export, in stable order. */
+const DRUM_GROUPS:{name:string;pitches:number[]}[]=[
+  {name:'Kick',pitches:[36]},
+  {name:'Clap/Snare',pitches:[38,39]},
+  {name:'Hats',pitches:[42,46]},
+  {name:'Toms/Accents',pitches:[37,45,47,49,50]},
+];
+/** Export project as SMF format 1, PPQ 480, performed (swing-materialized) ticks.
+ * With splitDrumTracks, the drum lane is written as one track per piece
+ * group (still on the percussion channel); default output is unchanged. */
+export function encodeSMF(project:ProjectFile,options:{loopMarkers?:boolean;splitDrumTracks?:boolean}={}):Buffer{
   validateProject(project);const end=barTicks(project.meter)*project.lengthBars;
+  const exportTracks=project.tracks.flatMap(tr=>{
+    if(!options.splitDrumTracks||tr.role!=='drums')return [tr];
+    const grouped=new Set(DRUM_GROUPS.flatMap(g=>g.pitches));
+    const groups=[...DRUM_GROUPS,{name:'Other Percussion',pitches:tr.notes.map(n=>n.midi).filter(p=>!grouped.has(p))}];
+    return groups
+      .map(g=>({...tr,name:`${tr.name} — ${g.name}`,notes:tr.notes.filter(n=>g.pitches.includes(n.midi))}))
+      .filter(t=>t.notes.length>0);
+  });
   const us=Math.round(60000000/project.tempoBpm),header=Buffer.alloc(6);
-  header.writeUInt16BE(1,0);header.writeUInt16BE(project.tracks.length+1,2);header.writeUInt16BE(480,4);
+  header.writeUInt16BE(1,0);header.writeUInt16BE(exportTracks.length+1,2);header.writeUInt16BE(480,4);
   const conductor:Ev[]=[
     {tick:0,priority:0,seq:0,bytes:textMeta(3,project.title)},
     {tick:0,priority:0,seq:1,bytes:[255,81,3,(us>>>16)&255,(us>>>8)&255,us&255]},
@@ -28,7 +45,7 @@ export function encodeSMF(project:ProjectFile,options:{loopMarkers?:boolean}={})
     {tick:0,priority:0,seq:3,bytes:textMeta(6,'loopStart')},
     {tick:end,priority:0,seq:4,bytes:textMeta(6,'loopEnd')});
   const tracks=[trackBytes(conductor,end)];
-  for(const tr of project.tracks){
+  for(const tr of exportTracks){
     let seq=0;const es:Ev[]=[{tick:0,priority:0,seq:seq++,bytes:textMeta(3,tr.name)}];
     if(tr.role!=='drums')es.push({tick:0,priority:1,seq:seq++,bytes:[192|tr.channel,tr.program]});
     for(const n of tr.notes){const pn=performedNote(n,project.swing.ratio);
