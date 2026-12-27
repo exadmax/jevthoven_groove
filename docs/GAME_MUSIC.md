@@ -134,8 +134,14 @@ End-of-Track at that same tick in every track. Missing, duplicated or
 misplaced markers, invalid or changed tempo, truncated data and
 inconsistent End-of-Track are rejected with explicit messages; SMF written
 by this project's own exporter passes unchanged.
-For sub-10ms PSG-only final tail it shortens only a verified wait before final
-noise mute. It rejects any other overshooting data.
+Before padding the converter VGM to the exact target it validates the
+header/version, EOF/data/GD3/loop offsets and bounds, the full-piece loop
+point at the data-stream start, total samples equal to loop samples, and a
+complete GD3 footer ending the file; invalid input is rejected with the
+file left byte-for-byte unchanged, and valid output replaces it atomically
+with the footer preserved. For sub-10ms PSG-only final tail it shortens
+only a verified wait before final noise mute (at most 441 samples). It
+rejects any other overshooting data.
 
 For other engines, use MIDI and render it in an appropriate sequencer.
 The built-in browser preview is approximate, not a cycle-accurate emulator.
