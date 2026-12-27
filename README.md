@@ -20,6 +20,10 @@ are retained. It works with the existing piano roll and score format.
   parameters generate an original 8/16/32-bar loop closing exactly, with no
   provider call; the same seed reproduces the MIDI byte-for-byte. See the
   [game-music guide](docs/GAME_MUSIC.md).
+- Offline WAV renderer (`app/core/render-wav.ts`): PCM16 render of a generated
+  project with exact loop frame count (<=1 sample rounding), wrap-around
+  release tails for a click-free seam, headroom without clipping and a safe
+  size limit. Original synthesis only; no samples.
 - Game-loop SMF export includes loopStart/loopEnd markers and exact track end,
   with a short end-note release guard, and can split the drum lane into
   separate MIDI tracks per piece. Oversized/invalid VGM exports are refused.

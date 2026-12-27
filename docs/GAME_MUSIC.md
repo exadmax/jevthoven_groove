@@ -61,6 +61,42 @@ node --import tsx scripts/game-loop.mjs /tmp/game-loop --bars 16 --bpm 128 --see
   generated output is never presented as model output. Musical taste is not
   asserted by the tests — listen before shipping.
 
+## Offline WAV render
+
+`app/core/render-wav.ts` renders a generated project to PCM16 WAV end to end,
+offline, with no provider, samples or external material. Percussion reuses
+the original synthesized `drumSample` (now in `app/core/drums.ts`, shared with
+the browser preview); melodic voices mirror the preview's oscillator and
+envelope choices per instrument.
+
+```sh
+cd app
+node --import tsx scripts/game-loop.mjs /tmp/game-loop --bars 8 --bpm 128 --seed 42 --wav
+```
+
+- Frame count is `round(loopSeconds * sampleRate)`: rendered duration differs
+  from the exact musical duration by at most half a sample (bound: 1 sample),
+  for 8/16/32 bars at any supported BPM. Sample rates: 22050/44100/48000,
+  mono or stereo.
+- Release tails crossing the loop end wrap into the start, so the seam is
+  continuous without fading or erasing the tick-0 attack.
+- Headroom: peak is attenuated only if it would exceed the target
+  (default -1 dBFS); audio is never boosted and never clips.
+- Safety limits: renders that would exceed `maxBytes` (default 64 MiB) are
+  refused before allocation, and `maxBytes` options may only reduce that
+  safe limit, never raise it. Mixer values are checked against the schema
+  ranges (`volumeDb` in [-60, 6], `pan` in [-1, 1], both finite) because
+  project validation alone does not enforce them; non-finite peaks and
+  audio that would quantize to zero PCM are refused, as are silent
+  projects (no notes, or all tracks muted).
+- Same project and options reproduce the WAV byte-for-byte; rendering does
+  not mutate the project or its MIDI export. The CLI keeps the musical stem
+  for the default WAV (44100 Hz stereo, `<stem>.wav`); non-default settings
+  add an unambiguous suffix (`<stem>-22050hz-mono.wav`) so renders of the
+  same project coexist in one directory, and the CLI metadata names the
+  file, naming mode, sample rate and channels explicitly. Musical taste is not asserted
+  by the tests — listen before shipping.
+
 ## Video-game exports
 
 Use **Export MIDI** from the editor to get the complete SMF, loopStart/loopEnd
