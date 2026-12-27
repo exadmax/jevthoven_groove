@@ -6,30 +6,147 @@ Source tool: https://github.com/akiyan/midi2vgm (MIT).
 import argparse, hashlib, math, random, shutil, struct, subprocess, sys, tempfile, wave
 from pathlib import Path
 
-def vlq(data, pos):
-    n=0
-    for _ in range(4):
-        b=data[pos];pos+=1;n=(n<<7)|(b&127)
-        if not b&128:return n,pos
-    raise ValueError("invalid VLQ")
+def _vlq(data, pos, end, what):
+    """Strict canonical SMF variable-length quantity, bounded by `end`."""
+    value=0
+    for i in range(4):
+        if pos>=end:raise ValueError(f"truncated VLQ ({what})")
+        byte=data[pos];pos+=1
+        if i==0 and byte==0x80:raise ValueError(f"non-canonical VLQ ({what})")
+        value=(value<<7)|(byte&127)
+        if not byte&128:return value,pos
+    raise ValueError(f"invalid VLQ over 4 bytes ({what})")
+
+def _track_events(data, pos, end, index):
+    """Parse one MTrk body strictly; return (events, eot_tick).
+
+    Events are (tick, kind, payload): meta payload is (type, body),
+    channel payload is (status, data bytes), sysex payload is the body.
+    Bounds, running status, data-byte ranges and a single terminal
+    End-of-Track are all enforced; nothing is defaulted or skipped."""
+    events=[];tick=0;running=None;eot_tick=None
+    while pos<end:
+        if eot_tick is not None:
+            raise ValueError(f"track {index}: events after End-of-Track")
+        delta,pos=_vlq(data,pos,end,f"track {index} delta time")
+        tick+=delta
+        if pos>=end:raise ValueError(f"track {index}: truncated event at tick {tick}")
+        status=data[pos]
+        if status==0xFF:
+            running=None
+            if pos+1>=end:raise ValueError(f"track {index}: truncated meta event")
+            kind=data[pos+1];pos+=2
+            length,pos=_vlq(data,pos,end,f"track {index} meta length")
+            if pos+length>end:
+                raise ValueError(f"track {index}: truncated meta event body (type {kind:#x})")
+            body=data[pos:pos+length];pos+=length
+            if kind==0x2F:
+                if length!=0:raise ValueError(f"track {index}: End-of-Track with non-empty body")
+                eot_tick=tick
+            events.append((tick,'meta',(kind,body)))
+        elif status in (0xF0,0xF7):
+            running=None;pos+=1
+            length,pos=_vlq(data,pos,end,f"track {index} sysex length")
+            if pos+length>end:raise ValueError(f"track {index}: truncated sysex body")
+            events.append((tick,'sysex',data[pos:pos+length]));pos+=length
+        elif status>=0xF0:
+            raise ValueError(f"track {index}: invalid status byte {status:#x} in SMF")
+        else:
+            if status>=0x80:
+                running=status;pos+=1
+            elif running is None:
+                raise ValueError(f"track {index}: data byte without running status")
+            else:
+                status=running
+            count=1 if status&0xF0 in (0xC0,0xD0) else 2
+            if pos+count>end:raise ValueError(f"track {index}: truncated channel event")
+            payload=data[pos:pos+count]
+            if any(byte>=0x80 for byte in payload):
+                raise ValueError(f"track {index}: channel data byte out of range")
+            pos+=count
+            events.append((tick,'channel',(status,payload)))
+    if pos!=end:raise ValueError(f"track {index}: event overruns track chunk")
+    if eot_tick is None:raise ValueError(f"track {index}: missing End-of-Track")
+    return events,eot_tick
 
 def loop_samples(midi):
+    """Validate a loop-marked SMF strictly and return its loop length in
+    44.1 kHz samples. The conductor must carry exactly one constant tempo
+    at tick 0, one loopStart marker at tick 0 and one loopEnd marker at
+    the final tick; every track must end (End-of-Track) exactly there.
+    Missing, duplicated or misplaced markers, invalid or changed tempo,
+    truncated/invalid chunks, VLQs and events, and inconsistent
+    End-of-Track are rejected with explicit messages instead of being
+    defaulted. SMF written by this project's own exporter satisfies
+    every check."""
     data=Path(midi).read_bytes()
-    if data[:4]!=b'MThd' or data[14:18]!=b'MTrk':raise ValueError("expected standard MIDI with conductor")
-    _,tracks,ppq=struct.unpack_from('>HHH',data,8)
-    if not 0<ppq<0x8000:raise ValueError("PPQ required")
-    pos=22;end=pos+struct.unpack_from('>I',data,18)[0];tick=0;tempo=None;markers={}
-    while pos<end:
-        d,pos=vlq(data,pos);tick+=d
-        if data[pos]!=255:raise ValueError("conductor contains non-meta event")
-        kind=data[pos+1];pos+=2;n,pos=vlq(data,pos);body=data[pos:pos+n];pos+=n
-        if kind==81:
-            if tick!=0 or tempo is not None:raise ValueError("only constant tempo loop supported")
+    if len(data)<14 or data[:4]!=b'MThd':
+        raise ValueError("invalid SMF header: missing MThd")
+    header_length=struct.unpack_from('>I',data,4)[0]
+    if header_length<6 or 8+header_length>len(data):
+        raise ValueError("invalid SMF header: truncated header chunk")
+    fmt,track_count,ppq=struct.unpack_from('>HHH',data,8)
+    if fmt!=1:raise ValueError(f"expected SMF format 1 with conductor, got format {fmt}")
+    if track_count<2:raise ValueError("expected conductor plus at least one music track")
+    if not 0<ppq<0x8000:raise ValueError("PPQ division required (SMPTE not supported)")
+    pos=8+header_length
+    tracks=[]
+    for index in range(track_count):
+        if pos+8>len(data) or data[pos:pos+4]!=b'MTrk':
+            raise ValueError(f"invalid SMF: track {index} chunk header missing or truncated")
+        length=struct.unpack_from('>I',data,pos+4)[0]
+        start=pos+8;stop=start+length
+        if stop>len(data):
+            raise ValueError(f"track {index}: chunk length {length} exceeds file (truncated track)")
+        tracks.append(_track_events(data,start,stop,index))
+        pos=stop
+    if pos!=len(data):
+        raise ValueError("invalid SMF: trailing bytes after last track")
+    conductor,loop_end=tracks[0]
+    tempo=None;markers={}
+    for tick,kind,payload in conductor:
+        if kind!='meta':
+            raise ValueError("conductor contains non-meta event")
+        meta_type,body=payload
+        if meta_type==0x51:
+            if tempo is not None:
+                raise ValueError("tempo changed or duplicated: only one constant tempo supported")
+            if tick!=0:raise ValueError("tempo must be at tick 0 for a constant-tempo loop")
+            if len(body)!=3:raise ValueError("invalid tempo: body must be exactly 3 bytes")
             tempo=int.from_bytes(body,'big')
-        elif kind==6:markers[body.decode('utf-8')]=tick
-        elif kind==47:break
-    if markers.get('loopStart',0)!=0 or markers.get('loopEnd',tick)!=tick or not tempo or not tick:raise ValueError("expected full-piece loop")
-    return round(tick*tempo*44100/(ppq*1_000_000))
+            if tempo<=0:raise ValueError("invalid tempo: microseconds per quarter must be positive")
+        elif meta_type==0x06:
+            try:name=body.decode('utf-8')
+            except UnicodeDecodeError:raise ValueError("invalid marker: not valid UTF-8")
+            if name in ('loopStart','loopEnd'):
+                if name in markers:raise ValueError(f"duplicate {name} marker")
+                markers[name]=tick
+    if tempo is None:raise ValueError("missing tempo in conductor")
+    if 'loopStart' not in markers:raise ValueError("missing loopStart marker")
+    if 'loopEnd' not in markers:raise ValueError("missing loopEnd marker")
+    if markers['loopStart']!=0:
+        raise ValueError(f"loopStart marker must be at tick 0, got {markers['loopStart']}")
+    if loop_end<=0:raise ValueError("loop end tick must be positive")
+    if markers['loopEnd']!=loop_end:
+        raise ValueError(f"loopEnd marker at tick {markers['loopEnd']} does not match conductor End-of-Track at {loop_end}")
+    for index,(events,eot_tick) in enumerate(tracks):
+        if eot_tick!=loop_end:
+            raise ValueError(f"track {index}: End-of-Track at tick {eot_tick}, expected loop end {loop_end}")
+        for tick,kind,payload in events:
+            if kind!='meta' or index==0:continue
+            if payload[0]==0x51:
+                raise ValueError(f"track {index}: tempo event outside conductor (tempo change not supported)")
+            if payload[0]==0x06:
+                try:name=payload[1].decode('utf-8')
+                except UnicodeDecodeError:raise ValueError(f"track {index}: invalid marker: not valid UTF-8")
+                if name in ('loopStart','loopEnd'):
+                    raise ValueError(f"track {index}: {name} marker outside conductor "
+                                     "(exactly one loopStart/loopEnd pair, in the conductor)")
+    samples=round(loop_end*tempo*44100/(ppq*1_000_000))
+    if samples<=0:
+        raise ValueError(f"loop too short: {loop_end} ticks at PPQ {ppq} and tempo {tempo} us "
+                         "rounds to zero samples at 44.1 kHz")
+    return samples
 
 def pad_vgm(path, samples):
     p=bytearray(Path(path).read_bytes())
