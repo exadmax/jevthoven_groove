@@ -124,6 +124,16 @@ some VGM players; validate the XGM round-trip instead. Add `--xgmtool /path/to/S
 to produce an XGM candidate. No actual ROM/SGDK integration claimed yet.
 The exporter verifies a constant-tempo full-piece loop, refuses overwriting,
 checks final VGM loop position, and fills explicit waits to the exact target.
+Before converting, the exporter strictly validates the loop-marked SMF:
+format-1 header and track chunk bounds, canonical bounded VLQs, complete
+meta/channel/sysex events, exactly one constant tempo at tick 0, exactly
+one `loopStart` at tick 0 and one `loopEnd` at the final tick (loop
+markers in any other track are rejected; other markers stay valid), a
+loop length that rounds to at least one 44.1 kHz sample, and an
+End-of-Track at that same tick in every track. Missing, duplicated or
+misplaced markers, invalid or changed tempo, truncated data and
+inconsistent End-of-Track are rejected with explicit messages; SMF written
+by this project's own exporter passes unchanged.
 For sub-10ms PSG-only final tail it shortens only a verified wait before final
 noise mute. It rejects any other overshooting data.
 
