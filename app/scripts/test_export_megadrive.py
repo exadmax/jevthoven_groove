@@ -2,12 +2,18 @@ import importlib.util,struct,tempfile,unittest
 from pathlib import Path
 spec=importlib.util.spec_from_file_location('exporter',Path(__file__).with_name('export-megadrive.py'))
 m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
-def fake(folder,n,command):
+def fake(folder,n,command,gd3_body=b''):
+    # Complete realistic VGM 1.71 header: EOF offset, version, GD3 offset,
+    # total/loop samples, full-piece loop at the data start (0x40, given
+    # by a zero data offset), and a GD3 footer ending the file.
     p=bytearray(64);p[:4]=b'Vgm '
     body=command+b'\x66';gd3=64+len(body)
+    footer=b'Gd3 '+struct.pack('<II',0x100,len(gd3_body))+gd3_body
+    struct.pack_into('<I',p,0x04,gd3+len(footer)-4)
+    struct.pack_into('<I',p,0x08,0x171)
     struct.pack_into('<I',p,0x14,gd3-0x14);struct.pack_into('<I',p,0x18,n)
     struct.pack_into('<I',p,0x1c,64-0x1c);struct.pack_into('<I',p,0x20,n)
-    path=Path(folder)/'test.vgm';path.write_bytes(p+body+b'Gd3 '+bytes(8));return path
+    path=Path(folder)/'test.vgm';path.write_bytes(p+body+footer);return path
 class ExportTests(unittest.TestCase):
     def test_exact_loop_padding(self):
         with tempfile.TemporaryDirectory() as d:
@@ -245,4 +251,65 @@ class VerifyXgm1Tests(unittest.TestCase):
         # Empty sentinel with size 0 is still not referenceable.
         self.rejected(_xgm(b'\x50\x01\x00\x7e\x00\x00\x00',
                            entries={1:(65535,0)}),'PCM ID refers to empty sample')
+
+
+class PadVgmTests(unittest.TestCase):
+    def rejected_unchanged(self,data,pattern,samples=123):
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/'x.vgm';p.write_bytes(data)
+            with self.assertRaisesRegex(ValueError,pattern):m.pad_vgm(p,samples)
+            self.assertEqual(p.read_bytes(),data)
+    def mutated(self,off,val,n=100,command=b'\x61\x64\x00'):
+        with tempfile.TemporaryDirectory() as d:
+            data=bytearray(fake(d,n,command).read_bytes())
+        struct.pack_into('<I',data,off,val);return bytes(data)
+    def test_padding_preserves_footer_and_updates_offsets(self):
+        with tempfile.TemporaryDirectory() as d:
+            p=fake(d,100,b'\x61\x64\x00',gd3_body=b'T\x00i\x00t\x00l\x00e\x00\x00\x00')
+            before=p.read_bytes();footer=before[before.index(b'Gd3 '):]
+            m.pad_vgm(p,70000);s=p.read_bytes()
+            self.assertTrue(s.endswith(footer))
+            self.assertEqual(struct.unpack_from('<I',s,0x04)[0],len(s)-4)
+            self.assertEqual(0x14+struct.unpack_from('<I',s,0x14)[0],len(s)-len(footer))
+            self.assertEqual(struct.unpack_from('<I',s,0x18)[0],70000)
+            self.assertEqual(struct.unpack_from('<I',s,0x20)[0],70000)
+            self.assertEqual(s[0x1c+struct.unpack_from('<I',s,0x1c)[0]],0x61)
+    def test_explicit_data_offset_accepted(self):
+        with tempfile.TemporaryDirectory() as d:
+            p=fake(d,100,b'\x61\x64\x00')
+            data=bytearray(p.read_bytes())
+            struct.pack_into('<I',data,0x34,0x40-0x34);p.write_bytes(data)
+            m.pad_vgm(p,123)
+            self.assertEqual(struct.unpack_from('<I',p.read_bytes(),0x18)[0],123)
+    def test_invalid_headers_and_offsets_rejected_atomically(self):
+        self.rejected_unchanged(b'Vgm ','truncated or bad header')
+        self.rejected_unchanged(b'XXXX'+bytes(100),'truncated or bad header')
+        self.rejected_unchanged(self.mutated(0x08,0),'unsupported VGM version')
+        self.rejected_unchanged(self.mutated(0x08,0x172),'unsupported VGM version')
+        self.rejected_unchanged(self.mutated(0x04,10),'EOF offset')
+        self.rejected_unchanged(self.mutated(0x34,0x10000),'data offset outside')
+        self.rejected_unchanged(self.mutated(0x14,0),'did not emit GD3')
+        self.rejected_unchanged(self.mutated(0x14,0x10000),'footer layout')
+        self.rejected_unchanged(self.mutated(0x1c,0),'did not emit loop')
+        self.rejected_unchanged(self.mutated(0x1c,0x10000),'loop point')
+        self.rejected_unchanged(self.mutated(0x1c,0x40-0x1c+1),'loop point')
+        self.rejected_unchanged(self.mutated(0x20,50),'total samples')
+        self.rejected_unchanged(self.mutated(0x18,0),'total samples')
+    def test_invalid_sample_targets_rejected_atomically(self):
+        with tempfile.TemporaryDirectory() as d:
+            data=fake(d,100,b'\x61\x64\x00').read_bytes()
+        for samples in (0,-1,2**32,1.5,True):
+            self.rejected_unchanged(data,'unsigned 32-bit',samples)
+    def test_trim_rule_preserved_and_bounded(self):
+        # Verified PSG noise mute tail within 441 samples trims exactly.
+        with tempfile.TemporaryDirectory() as d:
+            p=fake(d,1000,b'\x61\xe8\x03\x50\xff');m.pad_vgm(p,600)
+            s=p.read_bytes();self.assertIn(b'\x61\x58\x02\x50\xff\x66',s)
+        # Excess beyond 441, or a non-mute tail, is refused unchanged.
+        with tempfile.TemporaryDirectory() as d:
+            data=fake(d,1000,b'\x61\xe8\x03\x50\xff').read_bytes()
+        self.rejected_unchanged(data,'extends 500 samples',500)
+        with tempfile.TemporaryDirectory() as d:
+            data=fake(d,200,b'\x61\xc8\x00\x50\xf1').read_bytes()
+        self.rejected_unchanged(data,'extends 10 samples',190)
 if __name__=='__main__':unittest.main()

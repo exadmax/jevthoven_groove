@@ -3,7 +3,7 @@
 No downloading, no cloud, no original music samples. Optional SGDK xgmtool.
 Source tool: https://github.com/akiyan/midi2vgm (MIT).
 """
-import argparse, hashlib, math, random, shutil, struct, subprocess, sys, tempfile, wave
+import argparse, hashlib, math, os, random, shutil, struct, subprocess, sys, tempfile, wave
 from pathlib import Path
 
 def _vlq(data, pos, end, what):
@@ -149,18 +149,56 @@ def loop_samples(midi):
     return samples
 
 def pad_vgm(path, samples):
-    p=bytearray(Path(path).read_bytes())
-    if p[:4]!=b'Vgm ':raise ValueError("converter did not produce VGM")
-    old=struct.unpack_from('<I',p,0x18)[0];gd3=struct.unpack_from('<I',p,0x14)[0]+0x14
-    if struct.unpack_from('<I',p,0x1c)[0]==0:raise ValueError("converter did not emit loop")
-    if p[gd3-1]!=0x66 or p[gd3:gd3+4]!=b'Gd3 ':raise ValueError("unsupported VGM footer layout")
+    """Pad/trim a converter VGM to exactly `samples` loop samples.
+
+    Everything is validated before anything is written, and the result
+    replaces the file atomically, so an invalid input stays byte-for-byte
+    identical: header size/ident/version, EOF offset ending the file,
+    data offset, GD3 offset with a complete footer ending the file, a
+    full-piece loop point at the data-stream start, total samples equal
+    to loop samples, and the end command immediately before the GD3
+    footer. Padding inserts explicit waits before the end command; the
+    only trim allowed is the verified final PSG noise-mute tail of at
+    most 441 samples. The GD3 footer bytes are preserved exactly."""
+    if not isinstance(samples,int) or isinstance(samples,bool) or not 1<=samples<=0xFFFFFFFF:
+        raise ValueError("loop samples must be an unsigned 32-bit positive integer")
+    original=Path(path).read_bytes()
+    p=bytearray(original)
+    if len(p)<0x40 or p[:4]!=b'Vgm ':
+        raise ValueError("converter did not produce VGM (truncated or bad header)")
+    u32=lambda off:struct.unpack_from('<I',p,off)[0]
+    version=u32(0x08)
+    if not 0x150<=version<=0x171 or (version&0xFF)>0x99 or (version&0x0F)>9:
+        raise ValueError(f"unsupported VGM version {version:#x}")
+    if 4+u32(0x04)!=len(p):
+        raise ValueError("VGM EOF offset does not end the file")
+    data_offset=u32(0x34)
+    data_start=0x40 if data_offset==0 else 0x34+data_offset
+    if not 0x40<=data_start<len(p):
+        raise ValueError("VGM data offset outside file")
+    gd3_offset=u32(0x14)
+    if gd3_offset==0:raise ValueError("converter did not emit GD3 footer")
+    gd3=0x14+gd3_offset
+    if not data_start<gd3 or gd3+12>len(p) or p[gd3:gd3+4]!=b'Gd3 ':
+        raise ValueError("unsupported VGM footer layout")
+    if gd3+12+u32(gd3+8)!=len(p):
+        raise ValueError("GD3 footer length does not end the file")
+    if p[gd3-1]!=0x66:
+        raise ValueError("VGM end command missing before GD3 footer")
+    loop_offset=u32(0x1c)
+    if loop_offset==0:raise ValueError("converter did not emit loop")
+    if 0x1c+loop_offset!=data_start:
+        raise ValueError("VGM loop point is not the full-piece data-stream start")
+    old=u32(0x18);loop_samples=u32(0x20)
+    if old==0 or loop_samples!=old:
+        raise ValueError("VGM total samples must equal positive loop samples")
     if old>samples:
         # midi2vgm's PSG percussion can emit a final noise mute a few ms
         # after the grid. Only adjust an explicit final wait followed
         # solely by PSG noise volume=15 (mute), never a note-on or pitch
         # command. Every earlier register write stays at its original time.
         excess=old-samples
-        if excess>441 or p[gd3-6]!=0x61 or p[gd3-3:gd3]!=b'\x50\xff\x66':
+        if excess>441 or gd3-6<data_start or p[gd3-6]!=0x61 or p[gd3-3:gd3]!=b'\x50\xff\x66':
             raise ValueError(f"VGM extends {excess} samples past the loop, shorten final notes before export")
         wait=struct.unpack_from('<H',p,gd3-5)[0]
         if wait<excess:raise ValueError("no safe final wait to trim")
@@ -169,9 +207,17 @@ def pad_vgm(path, samples):
     while n:
         step=min(n,65535);waits.extend(b'\x61'+struct.pack('<H',step));n-=step
     p[gd3-1:gd3-1]=waits
+    if len(p)-4>0xFFFFFFFF:raise ValueError("padded VGM exceeds 32-bit EOF offset")
     for off,val in [(4,len(p)-4),(0x14,gd3+len(waits)-0x14),(0x18,samples),(0x20,samples)]:
         struct.pack_into('<I',p,off,val)
-    Path(path).write_bytes(p)
+    fd,tmp=tempfile.mkstemp(dir=str(Path(path).parent),suffix='.vgm.tmp')
+    try:
+        with os.fdopen(fd,'wb') as f:f.write(p)
+        os.replace(tmp,path)
+    except BaseException:
+        try:os.unlink(tmp)
+        except OSError:pass
+        raise
 
 # The tested MIT converter is patched only in a disposable copy. Keep the
 # source checkout unchanged and do not guess at unfamiliar upstream versions.
