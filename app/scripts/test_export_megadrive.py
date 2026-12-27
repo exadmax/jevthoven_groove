@@ -32,8 +32,12 @@ class ExportTests(unittest.TestCase):
             body=b'\x50\x00\x00\x7e\x00\x00\x00'
             p.write_bytes(header+struct.pack('<I',len(body))+body)
             self.assertEqual(m.verify_xgm1(p,735)['loop_command'],(1,0))
-            body=b'\x50\x00\x51\x00\x00\x7e\x00\x00\x00'
-            p.write_bytes(header+struct.pack('<I',len(body))+body)
+            # Two real PCM starts (id 1) in one frame are rejected; id 0
+            # above is a channel stop, not a start.
+            struct.pack_into('<HH',header,4,0,1)
+            struct.pack_into('<H',header,0x100,1)
+            body=b'\x50\x01\x51\x01\x00\x7e\x00\x00\x00'
+            p.write_bytes(header+bytes(256)+struct.pack('<I',len(body))+body)
             with self.assertRaises(ValueError):m.verify_xgm1(p,735)
     def test_unknown_converter_rejected(self):
         with tempfile.TemporaryDirectory() as d:
@@ -150,4 +154,95 @@ class LoopSamplesTests(unittest.TestCase):
         # and 500000 us is 45.9375 samples, rounding to 46.
         short_cond=_track([(0,_TEMPO),(0,_LS),(1,_LE),(0,_EOT)])
         self.assertEqual(self.samples(_smf(short_cond,tiny_note)),46)
+
+
+def _xgm(body,slen=0,version=1,flags=0,entries=None,sample_data=None,trailing=b''):
+    h=bytearray(0x104);h[:4]=b'XGM '
+    for i in range(63):struct.pack_into('<HH',h,4+i*4,65535,1)
+    for sid,(off,size) in (entries or {}).items():
+        struct.pack_into('<HH',h,4+(sid-1)*4,off,size)
+    struct.pack_into('<H',h,0x100,slen);h[0x102]=version;h[0x103]=flags
+    if sample_data is None:sample_data=bytes(slen*256)
+    return bytes(h)+sample_data+struct.pack('<I',len(body))+body+trailing
+_GD3=b'Gd3 '+struct.pack('<II',0x100,4)+b'\x00\x00\x00\x00'
+class VerifyXgm1Tests(unittest.TestCase):
+    def verify(self,data,samples=735):
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/'x.xgm';p.write_bytes(data);return m.verify_xgm1(p,samples)
+    def rejected(self,data,pattern,samples=735):
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/'x.xgm';p.write_bytes(data)
+            with self.assertRaisesRegex(ValueError,pattern):m.verify_xgm1(p,samples)
+    def test_positives_ntsc_pal_gd3_pcm_and_stop(self):
+        loop=b'\x00\x7e\x00\x00\x00'
+        self.assertEqual(self.verify(_xgm(loop))['fps'],60)
+        self.assertEqual(self.verify(_xgm(loop,flags=1),882)['fps'],50)
+        info=self.verify(_xgm(loop,flags=0x02,trailing=_GD3))
+        self.assertTrue(info['gd3'])
+        info=self.verify(_xgm(b'\x50\x01\x00\x7e\x00\x00\x00',slen=2,
+                              entries={1:(1,1)}))
+        self.assertEqual(info['pcm_starts'],1)
+        # id 0 is a channel stop, not a start: two stops share a frame.
+        info=self.verify(_xgm(b'\x50\x00\x51\x00\x00\x7e\x00\x00\x00'))
+        self.assertEqual((info['pcm_starts'],info['pcm_stops']),(0,2))
+    def test_stream_must_end_with_terminal_loop(self):
+        self.rejected(_xgm(b'\x00\x7e\x00\x00\x00\x10\x9f'),'only one final END')
+        self.rejected(_xgm(b'\x7f\x00\x7e\x00\x00\x00'),'Premature XGM END')
+        self.rejected(_xgm(b'\x00\x7f'),'Premature XGM END')
+        self.rejected(_xgm(b'\x00'),'Missing terminal XGM loop')
+        self.rejected(_xgm(b'\x00\x7e\x01\x00\x00'),'loop mismatch')
+        self.rejected(_xgm(b'\x00\x00\x7e\x00\x00\x00'),'loop mismatch')
+        self.rejected(_xgm(b'\x10'),'Truncated XGM register command')
+        self.rejected(_xgm(b'\x20\x22'),'Truncated XGM register command')
+        self.rejected(_xgm(b'\x60\x00\x7e\x00\x00\x00'),'Unknown XGM command')
+    def test_sample_table_bounds_and_sentinel(self):
+        body=b'\x50\x01\x00\x7e\x00\x00\x00'
+        self.rejected(_xgm(body,entries={1:(6,1)}),'outside sample block')
+        self.rejected(_xgm(body,slen=1,entries={1:(0,2)}),'outside sample block')
+        self.rejected(_xgm(body,slen=1,entries={1:(0,0)}),'outside sample block')
+        self.rejected(_xgm(b'\x00\x7e\x00\x00\x00',entries={3:(65535,2)}),
+                      'empty entry must have size')
+        self.rejected(_xgm(body),'PCM ID refers to empty sample')
+        self.rejected(_xgm(b'\x50\x40\x00\x7e\x00\x00\x00'),'outside XGM1 table')
+    def test_version_flags_blocks_and_gd3(self):
+        loop=b'\x00\x7e\x00\x00\x00'
+        self.rejected(_xgm(loop,version=2),'Unsupported XGM version')
+        self.rejected(_xgm(loop,flags=0x08),'reserved flag bits')
+        self.rejected(_xgm(loop,flags=0x04),'Multi-track XGM not supported')
+        self.rejected(_xgm(loop,flags=0x02),'no GD3 block')
+        self.rejected(_xgm(loop,trailing=_GD3),'without GD3 flag')
+        self.rejected(_xgm(loop,flags=0x02,trailing=_GD3+b'XX'),
+                      'GD3 block length does not end')
+        self.rejected(_xgm(loop,slen=4,sample_data=bytes(100)),
+                      'Truncated XGM sample block')
+        truncated=_xgm(loop)[:-2]
+        self.rejected(truncated,'Truncated XGM music')
+        self.rejected(_xgm(b''),'Empty XGM music block')
+        self.rejected(b'XGM ','Not an XGM1 file')
+
+
+    def test_real_xgmtool_output_shape_accepted(self):
+        # Equivalent to real SGDK XGMTool output (synthetic noise writes,
+        # no music): SLEN=0, version 1, flags 0, all 63 entries empty as
+        # (FFFF,0) -- diverging from the spec text's size $0001 -- and the
+        # stream ends loop + final END. 60 NTSC frames = 44100 samples.
+        body=b''.join(b'\x10\xe0\x00' for _ in range(60))+b'\x7e\x00\x00\x00\x7f'
+        data=_xgm(body,entries={sid:(65535,0) for sid in range(1,64)})
+        info=self.verify(data,44100)
+        self.assertEqual(info['frames'],60)
+        self.assertTrue(info['final_end'])
+        self.assertEqual(info['pcm_starts'],0)
+        # Spec-text sentinel size 1 with final END is equally accepted.
+        info=self.verify(_xgm(b'\x00\x7e\x00\x00\x00\x7f'))
+        self.assertTrue(info['final_end'])
+    def test_final_end_and_sentinel_negatives(self):
+        loop=b'\x00\x7e\x00\x00\x00'
+        self.rejected(_xgm(loop+b'\x7f\x7f'),'Bytes after final XGM END')
+        self.rejected(_xgm(loop+b'\x7f\x00'),'Bytes after final XGM END')
+        self.rejected(_xgm(loop+b'\x10\x9f\x7f'),'only one final END')
+        self.rejected(_xgm(b'\x00\x7f\x7e\x00\x00\x00'),'Premature XGM END')
+        self.rejected(_xgm(loop,entries={3:(65535,2)}),'empty entry must have size')
+        # Empty sentinel with size 0 is still not referenceable.
+        self.rejected(_xgm(b'\x50\x01\x00\x7e\x00\x00\x00',
+                           entries={1:(65535,0)}),'PCM ID refers to empty sample')
 if __name__=='__main__':unittest.main()

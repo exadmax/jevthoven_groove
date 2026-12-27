@@ -180,8 +180,14 @@ folder. No external service or API credits are needed.
   rendered 30 seconds in Game Music Emu. A private composition test also
   went from 168 duplicate-start warnings to zero, retaining 22 distinct
   composite samples and 227 starts; no private song or asset is published here.
-- The CLI now validates the XGM1 command stream, loop and PCM start count
-  when `--xgmtool` is supplied and fails on an incompatible output. Five Python
+- The CLI now validates the XGM1 file strictly when `--xgmtool` is
+  supplied, per the SGDK XGM 1.01 specification: version and flags
+  (reserved bits and multi-track rejected), sample-table entries inside
+  the SLEN block (empty sentinel `$FFFF` with size 0 or 1, matching the
+  real XGMTool as well as the spec text), block bounds, GD3 present
+  exactly when flagged, no premature END, a single loop command at the
+  expected frame optionally followed only by one final END, and at most one PCM start per frame (sample id 0
+  is a channel stop, not a start). Incompatible output fails. Five Python
   exporter tests pass (including exact loop validation and rejecting
   unpinned converter input). The original source is never modified.
 - XGM2 packed/unpacked generation was explored, but round-trip decoding
